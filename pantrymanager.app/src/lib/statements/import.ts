@@ -1,6 +1,6 @@
 import type { Card, Expense } from "../../types";
 import { firstPaymentFromStatement } from "./banamex";
-import type { DebitMovement, DebitMovementKind, DebitStatement, ParsedStatement, StatementLine } from "./types";
+import type { DebitMovement, DebitMovementKind, DebitStatement, MovementsList, ParsedStatement, StatementLine } from "./types";
 
 // Lo que se propone importar de un estado. La pantalla de revisión deja quitar renglones y elegir categoría.
 export interface ExpenseDraft {
@@ -161,4 +161,35 @@ export function buildDebitDraft(statement: DebitStatement): ExpenseDraft[] {
 // Viene marcado para importar solo compras y comisiones; retiros y transferencias quedan sin marcar.
 export function debitDefaultChecked(m: DebitMovement): boolean {
   return m.kind === "purchase" || m.kind === "fee";
+}
+
+// Lista de movimientos antes del corte: solo cargos. Abonos y mensualidades de planes a meses no son gastos nuevos
+// (los planes llegan con el estado de cuenta). La clave no depende del orden del renglón, para que una lista
+// pedida días después, con más movimientos, no duplique los que ya se importaron.
+// Cuando llegue el estado de cuenta, estos gastos salen como "Ya capturado" (mismo monto y fecha cercana)
+// y no se vuelven a importar.
+export function buildMovementsDraft(list: MovementsList): ImportDraft {
+  const seen = new Map<string, number>();
+  const expenses: ExpenseDraft[] = [];
+  for (const line of list.lines) {
+    if (line.kind !== "charge") continue;
+    const base = `bmov:${list.last4}:${line.date}:${Math.round(line.amount * 100)}:${slug(line.merchant).slice(0, 30)}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    expenses.push({
+      importKey: `${base}:${n}`,
+      date: line.date,
+      amount: line.amount,
+      merchant: line.merchant,
+      note: "Antes del corte (envío de movimientos)",
+      isInterest: false,
+      line,
+    });
+  }
+  return {
+    expenses,
+    installments: [],
+    skippedInstallments: [],
+    skippedLineCount: list.lines.filter((l) => l.kind !== "charge").length,
+  };
 }

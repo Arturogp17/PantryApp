@@ -38,7 +38,13 @@ namespace PantryManager.API.Controllers
 
             // En débito no hay estado de cuenta: si el request lo trae, no se valida ni se guarda.
             var data = request.Statement;
-            if (isCredit)
+            if (request.MovementsOnly)
+            {
+                if (!isCredit) return BadRequest(new { Message = "La lista de movimientos solo se importa a tarjetas de crédito" });
+                if (data != null) return BadRequest(new { Message = "La lista de movimientos no lleva estado de cuenta" });
+                if (request.Installments is { Count: > 0 }) return BadRequest(new { Message = "La lista de movimientos no trae planes a meses" });
+            }
+            else if (isCredit)
             {
                 if (data == null) return BadRequest(new { Message = "Falta el estado de cuenta" });
                 var statementError = ValidateStatement(data);
@@ -91,7 +97,7 @@ namespace PantryManager.API.Controllers
 
             // Solo las tarjetas de crédito guardan estado. En débito no se toca CardStatement ni los datos de la tarjeta.
             CardStatement? statement = null;
-            if (isCredit && data != null)
+            if (isCredit && !request.MovementsOnly && data != null)
             {
                 // Un estado por tarjeta y fecha de corte: reimportar el mismo lo actualiza.
                 var periodEnd = data.PeriodEnd;

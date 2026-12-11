@@ -23,7 +23,8 @@ import { CARD_COLORS, dateLabel, dayLabel, shiftDays } from "../../lib/expenses"
 import { formatMoney } from "../../lib/money";
 import { parseAnyStatement } from "../../lib/statements/parse";
 import { extractPdfLines } from "../../lib/statements/pdfText";
-import { buildDebitDraft, buildImportDraft, debitDefaultChecked, matchExistingExpenses } from "../../lib/statements/import";
+import { buildDebitDraft, buildImportDraft, buildMovementsDraft, debitDefaultChecked, matchExistingExpenses } from "../../lib/statements/import";
+import { cardEndsWith } from "../../lib/statements/banamexMovements";
 import type { ExpenseDraft, ImportDraft } from "../../lib/statements/import";
 import { suggestCategoryId } from "../../lib/statements/categorize";
 import { StatementParseError } from "../../lib/statements/types";
@@ -166,7 +167,7 @@ interface CardFromStatementProps {
 // Crea una tarjeta con lo que trae el estado. De crédito lleva corte, pago y tasa; de débito no lleva nada de eso.
 // Todo se puede corregir antes de guardar.
 const CardFromStatementDialog = ({ open, statement, onClose, onCreated }: CardFromStatementProps) => {
-  const isCredit = statement.type === "credit";
+  const isCredit = statement.type !== "debit";
   const [name, setName] = useState("");
   const [bank, setBank] = useState("");
   const [last4, setLast4] = useState("");
@@ -185,7 +186,8 @@ const CardFromStatementDialog = ({ open, statement, onClose, onCreated }: CardFr
     const { bank: issuer, last4: digits } = statement.statement;
     setName(`${BANK_NAMES[issuer]} ·${digits}`);
     setBank(BANK_NAMES[issuer]);
-    setLast4(digits);
+    // La lista de movimientos puede traer solo 3 dígitos: se piden los 4.
+    setLast4(digits.length === 4 ? digits : "");
     if (statement.type === "credit") {
       setCutoff(String(Number(statement.statement.periodEnd.slice(8, 10))));
       setDue(String(Number(statement.statement.dueDate.slice(8, 10))));
@@ -327,6 +329,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
   // Vistas por tipo de estado. Crédito sigue igual; débito solo trae gastos.
   const parsed = statement?.type === "credit" ? statement.statement : null;
   const debit = statement?.type === "debit" ? statement.statement : null;
+  const movements = statement?.type === "movements" ? statement.statement : null;
   const debitOuts = debit ? debit.movements.filter((m) => m.direction === "out") : [];
   const debitDeposits = debit ? debit.movements.filter((m) => m.direction === "in") : [];
   const accountCards = debit ? debitCards : creditCards;
@@ -380,7 +383,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
   }, [open, resetAll]);
 
   const selectedCard = accountCards.find((c) => c.id === cardId) ?? null;
-  const noCardMatches = statement !== null && !accountCards.some((c) => c.last4 === statement.statement.last4);
+  const noCardMatches = statement !== null && !accountCards.some((c) => cardEndsWith(c.last4, statement.statement.last4));
   const isOn = (key: string): boolean => checked[key] ?? true;
 
   const chooseFile = async (file: File) => {
@@ -396,13 +399,13 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
       const s = parseAnyStatement(lines);
       setStatement(s);
       const accounts = s.type === "debit" ? debitCards : creditCards;
-      const match = accounts.find((c) => c.last4 !== null && c.last4 === s.statement.last4);
+      const match = accounts.find((c) => cardEndsWith(c.last4, s.statement.last4));
       setCardId(match ? match.id : null);
     } catch (err) {
       setFileError(
         err instanceof StatementParseError
           ? err.message
-          : "No se pudo leer el archivo. Revisa que sea un estado de cuenta de Banamex o BBVA."
+          : "No se pudo leer el archivo. Revisa que sea un estado de cuenta de Banamex o BBVA, o un envío de movimientos de Banamex."
       );
     } finally {
       setReading(false);
@@ -487,7 +490,9 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
     const built: ImportDraft =
       statement.type === "credit"
         ? buildImportDraft(statement.statement)
-        : { expenses: buildDebitDraft(statement.statement), installments: [], skippedInstallments: [], skippedLineCount: 0 };
+        : statement.type === "movements"
+          ? buildMovementsDraft(statement.statement)
+          : { expenses: buildDebitDraft(statement.statement), installments: [], skippedInstallments: [], skippedLineCount: 0 };
     setDraft(built);
     setPicked({});
     setChecked({});
@@ -551,6 +556,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
 
     const body: StatementImportRequest = {
       cardId,
+      movementsOnly: movements !== null,
       statement:
         parsed === null
           ? null
@@ -579,7 +585,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
       setResult(r.data);
       setStep("done");
     } catch (err) {
-      setSaveError(errorMessage(err, "No se pudo importar el estado de cuenta"));
+      setSaveError(errorMessage(err, movements ? "No se pudieron importar los movimientos" : "No se pudo importar el estado de cuenta"));
     } finally {
       setSaving(false);
     }
@@ -610,7 +616,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
 
               <Box>
                 <Button variant="contained" fullWidth disabled={reading} onClick={() => inputRef.current?.click()}>
-                  Elegir PDF del estado de cuenta
+                  Elegir PDF del estado o de movimientos
                 </Button>
                 <input ref={inputRef} type="file" accept="application/pdf" hidden onChange={onFileChange} />
               </Box>
@@ -631,7 +637,9 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
                   <Typography sx={{ fontSize: 14 }}>
                     {debit
                       ? `Cuenta de débito de ${BANK_NAMES[debit.bank]}, periodo al ${dateLabel(debit.periodEnd)}.`
-                      : `Estado de ${BANK_NAMES[statement.statement.bank]} con corte ${dateLabel(statement.statement.periodEnd)}.`}
+                      : movements
+                        ? `Movimientos de ${BANK_NAMES[movements.bank]} ·${movements.last4} antes del corte, pedidos el ${dateLabel(movements.periodEnd)}.`
+                        : `Estado de ${BANK_NAMES[statement.statement.bank]} con corte ${dateLabel(statement.statement.periodEnd)}.`}
                   </Typography>
                   <Box>
                     <Typography sx={{ fontWeight: 800, fontSize: 14, mb: 1 }}>{debit ? "Tarjeta de débito" : "Tarjeta de crédito"}</Typography>
@@ -666,7 +674,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
                     />
                   </Box>
                   <Button variant="contained" fullWidth disabled={!selectedCard} onClick={startReview}>
-                    Revisar estado
+                    {movements ? "Revisar movimientos" : "Revisar estado"}
                   </Button>
                 </>
               )}
@@ -694,6 +702,23 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
                         ? `No cuadra: leí ${formatMoney(parsed.readCharges)} de cargos y el estado no trae el total. Revisa antes de importar.`
                         : `No cuadra: leí ${formatMoney(parsed.readCharges)} de cargos y el estado dice ${formatMoney(parsed.printedCharges)}. Revisa antes de importar.`}
                     </Alert>
+                  )}
+                </>
+              )}
+
+              {movements && draft && (
+                <>
+                  <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+                    <Fact label="Banco" value={BANK_NAMES[movements.bank]} />
+                    <Fact label="Movimientos" value={`${dateLabel(movements.periodStart)} al ${dateLabel(movements.periodEnd)}`} />
+                  </Box>
+                  <Alert severity="info">
+                    Es la lista antes de la fecha de corte. Cuando importes el estado de cuenta, estos gastos saldrán como ya capturados y no se duplican. Si pides la lista otra vez, solo se agregan los movimientos nuevos.
+                  </Alert>
+                  {draft.skippedLineCount > 0 && (
+                    <Typography sx={{ fontSize: 13, color: "text.secondary" }}>
+                      {`${draft.skippedLineCount} renglones no se importan como gasto: abonos a la tarjeta y mensualidades de planes a meses, que llegan con el estado de cuenta.`}
+                    </Typography>
                   )}
                 </>
               )}
@@ -858,7 +883,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
             <Button variant="contained" onClick={importNow} disabled={!canImport}>
               {saving
                 ? "Importando…"
-                : debit
+                : debit || movements
                   ? `Importar ${selectedExpenses.length} gastos`
                   : `Importar ${selectedExpenses.length} gastos y ${selectedPlans.length} planes`}
             </Button>

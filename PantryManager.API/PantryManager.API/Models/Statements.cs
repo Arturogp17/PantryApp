@@ -49,6 +49,9 @@ namespace PantryManager.API.Models
     public class StatementImportRequest
     {
         public int CardId { get; set; }
+        // true para la lista de movimientos que el banco manda antes del corte: solo trae gastos,
+        // sin estado de cuenta ni planes. El estado que llegue después se importa aparte.
+        public bool MovementsOnly { get; set; }
         public StatementDataRequest? Statement { get; set; }
         public List<StatementInstallmentRequest>? Installments { get; set; }
         public List<StatementExpenseRequest>? Expenses { get; set; }

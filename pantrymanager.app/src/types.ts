@@ -309,6 +309,8 @@ export interface StatementSummary {
 // Cuerpo de POST /statements/import. Solo sale lo que el usuario confirma; el PDF no se sube.
 export interface StatementImportRequest {
   cardId: number;
+  // true para la lista de movimientos antes del corte: solo gastos, sin estado ni planes.
+  movementsOnly?: boolean;
   // null en tarjetas de débito: solo se importan gastos.
   statement: {
     periodStart: string;
