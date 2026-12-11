@@ -59,6 +59,16 @@ namespace PantryManager.API.Migrations
                         .HasPrecision(9, 4)
                         .HasColumnType("decimal(9,4)");
 
+                    b.Property<decimal?>("Balance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateOnly?>("BalanceAsOf")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime?>("BalanceUpdatedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("Bank")
                         .IsRequired()
                         .HasMaxLength(40)

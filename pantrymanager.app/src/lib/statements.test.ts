@@ -240,19 +240,19 @@ describe("importar un estado", () => {
 
 describe("categoría sugerida", () => {
   test("por reglas de texto", () => {
-    expect(suggestCategoryId("HEB SAN LUIS POTOSI", categories, [])).toBe(1);
-    expect(suggestCategoryId("COSTCO GAS SLP", categories, [])).toBe(2);
-    expect(suggestCategoryId("SPOTIFY", categories, [])).toBe(4);
-    expect(suggestCategoryId("COMERCIO DESCONOCIDO", categories, [])).toBeNull();
+    expect(suggestCategoryId("HEB SAN LUIS POTOSI", categories, new Map())).toBe(1);
+    expect(suggestCategoryId("COSTCO GAS SLP", categories, new Map())).toBe(2);
+    expect(suggestCategoryId("SPOTIFY", categories, new Map())).toBe(4);
+    expect(suggestCategoryId("COMERCIO DESCONOCIDO", categories, new Map())).toBeNull();
   });
 
   test("lo capturado antes con el mismo comercio gana sobre las reglas", () => {
-    const recent = [{ merchant: "HEB SAN LUIS POTOSI", categoryId: 5 }];
+    const recent = new Map([["HEB SAN LUIS POTOSI", 5]]);
     expect(suggestCategoryId("HEB SAN LUIS POTOSI", categories, recent)).toBe(5);
   });
 
   test("si la categoría de la regla ya no existe, no propone", () => {
-    expect(suggestCategoryId("HEB SAN LUIS POTOSI", [categories[1]], [])).toBeNull();
+    expect(suggestCategoryId("HEB SAN LUIS POTOSI", [categories[1]], new Map())).toBeNull();
   });
 });
 

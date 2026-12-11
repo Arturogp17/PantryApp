@@ -19,14 +19,14 @@ import { useBackToClose } from "../../hooks/useBackToClose";
 import api from "../../api/client";
 import { Card, CardPayment, Expense, ExpenseCategory, StatementImportRequest, StatementImportResult } from "../../types";
 import { errorMessage } from "../../lib/errors";
-import { CARD_COLORS, dateLabel, dayLabel, shiftDays } from "../../lib/expenses";
+import { CARD_COLORS, dateLabel, dayLabel, shiftDays, todayKey } from "../../lib/expenses";
 import { formatMoney } from "../../lib/money";
 import { parseAnyStatement } from "../../lib/statements/parse";
 import { extractPdfLines } from "../../lib/statements/pdfText";
 import { buildDebitDraft, buildImportDraft, buildMovementsDraft, buildPaymentDrafts, buildVoucherDraft, debitDefaultChecked, matchExistingExpenses, matchManualPayment } from "../../lib/statements/import";
 import { cardEndsWith } from "../../lib/statements/banamexMovements";
 import type { ExpenseDraft, ImportDraft, PaymentDraft } from "../../lib/statements/import";
-import { suggestCategoryId } from "../../lib/statements/categorize";
+import { buildMerchantHistory, suggestCategoryId } from "../../lib/statements/categorize";
 import { StatementParseError } from "../../lib/statements/types";
 import type { AnyStatement, DebitMovementKind, ParsedStatement } from "../../lib/statements/types";
 import NewCategoryDialog from "./NewCategoryDialog";
@@ -58,6 +58,7 @@ const SUPER_CATEGORY = "super";
 const plain = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
 // La API entrega máximo 100 gastos por página.
 const EXPENSES_PAGE = 100;
+const RECENT_MAX_EXPENSES = 1500;
 // El PDF de vales es acumulado y cubre meses: se piden varias páginas, hasta este tope.
 const VOUCHER_MAX_EXPENSES = 500;
 // Sin reglas de aprendizaje: la categoría de intereses sale siempre de las reglas por texto.
@@ -555,23 +556,39 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
         }
         return all;
       };
+      // Últimos 12 meses para el historial de comercios (la API corta en 100 por llamada).
+      const fetchRecent = async (): Promise<Expense[]> => {
+        const from = shiftDays(todayKey(), -365);
+        const all: Expense[] = [];
+        while (all.length < RECENT_MAX_EXPENSES) {
+          const page = (await api.get<Expense[]>("/expenses", { params: { from, skip: all.length, take: EXPENSES_PAGE } })).data;
+          all.push(...page);
+          if (page.length < EXPENSES_PAGE) break;
+        }
+        return all;
+      };
       const wantsPayments = statement.type === "credit" || statement.type === "movements";
-      const [recentRes, capturedData, paymentsRes] = await Promise.all([
-        api.get<Expense[]>("/expenses", { params: { take: 100 } }),
+      const [recentData, capturedData, paymentsRes] = await Promise.all([
+        fetchRecent(),
         fetchCaptured(),
         wantsPayments ? api.get<CardPayment[]>("/card-payments", { params: { cardId: card.id } }) : Promise.resolve(null),
       ]);
       setExistingPayments(paymentsRes?.data ?? []);
 
       const matches = matchExistingExpenses(built.expenses, capturedData, card);
+      const history = buildMerchantHistory(recentData);
       const superId = categories.find((c) => c.parentId === null && plain(c.name) === SUPER_CATEGORY)?.id ?? null;
       const nextPicked: Record<string, number | null> = {};
       const nextChecked: Record<string, boolean> = {};
       // En débito, el renglón i corresponde al movimiento de salida i.
       built.expenses.forEach((d, i) => {
+        // Un gasto ya capturado conserva su categoría; si no, historial y reglas.
+        const capturedCategory = matches.get(d.importKey)?.categoryId;
         nextPicked[d.importKey] = d.isInterest
-          ? suggestCategoryId(INTEREST_MERCHANT, categories, [])
-          : suggestCategoryId(d.merchant, categories, recentRes.data) ?? (statement.type === "voucher" ? superId : null);
+          ? suggestCategoryId(INTEREST_MERCHANT, categories, new Map())
+          : capturedCategory !== undefined && categories.some((c) => c.id === capturedCategory)
+            ? capturedCategory
+            : suggestCategoryId(d.merchant, categories, history) ?? (statement.type === "voucher" ? superId : null);
         // Solo en débito el renglón i corresponde al movimiento de salida i.
         const movement = statement.type === "debit" ? debitOuts[i] : undefined;
         const defaultOn = movement ? debitDefaultChecked(movement) : true;
