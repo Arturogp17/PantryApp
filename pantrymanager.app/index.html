@@ -7,11 +7,19 @@
     <meta name="theme-color" content="#9FA950" />
     <meta name="description" content="Lista del súper e inventario de la despensa" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="manifest" href="/manifest.json" />
+    <link rel="manifest" id="app-manifest" href="/manifest.json" />
+    <script>
+      // Chrome lee el manifiesto desde el DOM: en /gasto-rapido se cambia por el de "Gasto rápido"
+      // para que esa pantalla se instale como una app aparte, con su propio ícono.
+      if (location.pathname.indexOf("/gasto-rapido") === 0) {
+        document.getElementById("app-manifest").setAttribute("href", "/manifest-gasto.json");
+        document.title = "Gasto rápido";
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Archivo:wght@400;600;800&family=IBM+Plex+Mono:wght@400;600;700&family=Manrope:wght@400;600;800&family=Nunito:wght@400;600;700;800;900&family=Space+Grotesk:wght@400;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap"
       rel="stylesheet"
     />
     <title>PantryApp</title>

@@ -60,8 +60,7 @@ const Login = () => {
           p: 3,
           bgcolor: tokens.surface,
           borderRadius: `${tokens.radius}px`,
-          border: tokens.border === "none" ? `1px solid ${tokens.line}` : tokens.border,
-          boxShadow: tokens.shadow,
+          border: `1px solid ${tokens.line}`,
         }}
       >
         <Box sx={{ display: "flex", justifyContent: "center", gap: 2, mb: 1 }}>

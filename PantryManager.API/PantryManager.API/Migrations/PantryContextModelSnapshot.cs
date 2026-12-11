@@ -126,6 +126,10 @@ namespace PantryManager.API.Migrations
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date");
 
+                    b.Property<string>("ImportKey")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
                     b.Property<string>("Note")
                         .HasMaxLength(300)
                         .HasColumnType("nvarchar(300)");
@@ -137,6 +141,10 @@ namespace PantryManager.API.Migrations
                         .HasFilter("[ClientRequestId] IS NOT NULL");
 
                     b.HasIndex("CardId", "Date");
+
+                    b.HasIndex("CardId", "ImportKey")
+                        .IsUnique()
+                        .HasFilter("[ImportKey] IS NOT NULL");
 
                     b.ToTable("CardPayments");
                 });

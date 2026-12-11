@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Box, Button, ButtonBase, Chip, MenuItem, TextField, Typography } from "@mui/material";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Box, Button, ButtonBase, Chip, MenuItem, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import api from "../../api/client";
 import { Card, Expense, ExpenseCategory } from "../../types";
 import { errorMessage } from "../../lib/errors";
-import { dayLabel, monthRange } from "../../lib/expenses";
+import { dayLabel, dayMonthLabel, monthRange } from "../../lib/expenses";
 import { formatMoney } from "../../lib/money";
 import { Dot } from "./charts";
 
@@ -79,11 +79,16 @@ const MovimientosView = ({ month, cards, categories, version, onEdit }: Props) =
     return groups;
   }, [expenses]);
 
+  const total = useMemo(() => expenses.reduce((sum, e) => sum + e.amount, 0), [expenses]);
+  const headCell = { fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase" as const, color: "text.secondary", borderBottom: "none" };
+
   const parents = categories.filter((c) => c.parentId === null);
 
   return (
     <>
-      <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mb: 1.5 }}>
+      {/* Filtros: en escritorio una sola fila con la categoría a la derecha */}
+      <Box sx={{ display: { md: "flex" }, alignItems: { md: "center" }, gap: { md: 2 }, mb: { md: 2 } }}>
+      <Box sx={{ display: "flex", gap: 1, flexWrap: { xs: "wrap", md: "nowrap" }, mb: { xs: 1.5, md: 0 } }}>
         <Chip
           label="Todos"
           clickable
@@ -121,7 +126,7 @@ const MovimientosView = ({ month, cards, categories, version, onEdit }: Props) =
         size="small"
         value={categoryId}
         onChange={(e) => setCategoryId(e.target.value === "" ? "" : Number(e.target.value))}
-        sx={{ mb: 2, minWidth: 200 }}
+        sx={{ mb: { xs: 2, md: 0 }, minWidth: 200, ml: { md: "auto" } }}
       >
         <MenuItem value="">Todas</MenuItem>
         {parents.map((c) => (
@@ -130,14 +135,83 @@ const MovimientosView = ({ month, cards, categories, version, onEdit }: Props) =
           </MenuItem>
         ))}
       </TextField>
+      </Box>
 
       {error && <Typography sx={{ color: "error.main", mb: 2 }}>{error}</Typography>}
       {!loading && expenses.length === 0 && !error && (
         <Typography sx={{ fontWeight: 700 }}>No hay gastos con estos filtros.</Typography>
       )}
 
+      {/* Tabla de escritorio */}
+      {days.length > 0 && (
+        <Paper elevation={0} sx={{ display: { xs: "none", md: "block" }, borderRadius: "20px", overflow: "hidden", bgcolor: "background.paper" }}>
+          <TableContainer>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={headCell}>Fecha</TableCell>
+                  <TableCell sx={headCell}>Comercio</TableCell>
+                  <TableCell sx={headCell}>Categoría</TableCell>
+                  <TableCell sx={headCell}>Tarjeta</TableCell>
+                  <TableCell sx={headCell}>Quién</TableCell>
+                  <TableCell sx={headCell} align="right">
+                    Monto
+                  </TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {days.map((g) => (
+                  <Fragment key={g.date}>
+                    <TableRow sx={{ bgcolor: "action.hover" }}>
+                      <TableCell colSpan={5} sx={{ fontSize: 12, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", py: 0.75 }}>
+                        {dayLabel(g.date)}
+                      </TableCell>
+                      <TableCell align="right" sx={{ fontSize: 12, fontWeight: 800, py: 0.75 }}>
+                        {formatMoney(g.total)}
+                      </TableCell>
+                    </TableRow>
+                    {g.items.map((e) => (
+                      <TableRow key={e.id} hover onClick={() => onEdit(e)} sx={{ cursor: "pointer" }}>
+                        <TableCell sx={{ whiteSpace: "nowrap" }}>{dayMonthLabel(e.date)}</TableCell>
+                        <TableCell sx={{ fontWeight: 800 }}>
+                          {e.merchant || e.categoryName}
+                          {e.note && (
+                            <Typography variant="caption" sx={{ color: "text.secondary", display: "block", fontStyle: "italic", fontWeight: 400 }}>
+                              {e.note}
+                            </Typography>
+                          )}
+                        </TableCell>
+                        <TableCell>{e.parentCategoryName ? `${e.parentCategoryName} · ${e.categoryName}` : e.categoryName}</TableCell>
+                        <TableCell>
+                          <Box sx={{ display: "inline-flex", alignItems: "center", gap: 1 }}>
+                            <Dot color={e.methodColor} size={10} />
+                            {e.methodName}
+                          </Box>
+                        </TableCell>
+                        <TableCell>{e.createdBy}</TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 800, whiteSpace: "nowrap" }}>
+                          {formatMoney(e.amount)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </Fragment>
+                ))}
+                <TableRow sx={{ bgcolor: "primary.dark" }}>
+                  <TableCell colSpan={5} sx={{ color: "common.white", fontWeight: 800, borderBottom: "none" }}>
+                    Total · {expenses.length} movimientos
+                  </TableCell>
+                  <TableCell align="right" sx={{ color: "common.white", fontWeight: 800, borderBottom: "none" }}>
+                    {formatMoney(total)}
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Paper>
+      )}
+
       {days.map((g) => (
-        <Box key={g.date} sx={{ mb: 1.5 }}>
+        <Box key={g.date} sx={{ mb: 1.5, display: { xs: "block", md: "none" } }}>
           <Box sx={{ display: "flex", justifyContent: "space-between", px: 0.5, mb: 0.5, fontSize: 13, fontWeight: 800, letterSpacing: "0.04em", textTransform: "uppercase" }}>
             <span>{dayLabel(g.date)}</span>
             <span>{formatMoney(g.total)}</span>
@@ -180,7 +254,7 @@ const MovimientosView = ({ month, cards, categories, version, onEdit }: Props) =
       ))}
 
       {hasMore && (
-        <Button fullWidth variant="outlined" onClick={loadMore} sx={{ mt: 1 }}>
+        <Button fullWidth variant="outlined" onClick={loadMore} sx={{ mt: 1, mb: { md: 2 } }}>
           Ver más
         </Button>
       )}

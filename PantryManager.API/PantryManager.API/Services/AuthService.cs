@@ -36,6 +36,11 @@ namespace PantryManager.API.Services
             return result == PasswordVerificationResult.Success ? user : null;
         }
 
+        public async Task<List<User>> ListUsersAsync()
+        {
+            return await _context.Users.AsNoTracking().OrderBy(u => u.Username).ToListAsync();
+        }
+
         public async Task<(User? User, string? Error)> CreateUserAsync(string username, string password, bool isAdmin)
         {
             username = (username ?? "").Trim();

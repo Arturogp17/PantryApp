@@ -130,6 +130,9 @@ const HealthView = ({ cards, statements }: Props) => {
     <>
       {loadError && <Typography sx={{ color: "error.main", mb: 1.5 }}>{loadError}</Typography>}
 
+      {/* Escritorio: dos columnas independientes */}
+      <Box sx={{ display: { md: "grid" }, gridTemplateColumns: { md: "1fr 1fr" }, columnGap: { md: 3 }, alignItems: { md: "start" } }}>
+      <Box>
       <Panel title="Uso de crédito">
         {usage.length === 0 ? (
           <Typography sx={{ fontWeight: 700 }}>Importa un estado de cuenta con límite de crédito para ver el uso.</Typography>
@@ -179,6 +182,8 @@ const HealthView = ({ cards, statements }: Props) => {
         )}
       </Panel>
 
+      </Box>
+      <Box>
       <Panel title="Meses sin intereses">
         {!plans ? (
           <Typography sx={{ color: "text.secondary" }}>Cargando…</Typography>
@@ -235,6 +240,8 @@ const HealthView = ({ cards, statements }: Props) => {
           })
         )}
       </Panel>
+      </Box>
+      </Box>
     </>
   );
 };

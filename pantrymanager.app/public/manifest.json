@@ -29,5 +29,20 @@
   "start_url": "/super",
   "display": "standalone",
   "theme_color": "#9FA950",
-  "background_color": "#9FA950"
+  "background_color": "#9FA950",
+  "shortcuts": [
+    {
+      "name": "Nuevo gasto",
+      "short_name": "Gasto",
+      "description": "Captura un gasto rápido",
+      "url": "/gasto-rapido",
+      "icons": [
+        {
+          "src": "/shortcut-gasto96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
 }

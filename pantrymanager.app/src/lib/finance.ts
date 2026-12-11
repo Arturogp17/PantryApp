@@ -126,14 +126,17 @@ export function buildPaymentPlan(input: {
       const fullMust = r(c.minimumPlusInstallments ?? c.minimumPayment);
       const msiPart = r(Math.max(0, fullMust - minimum));
       const paid = r(Math.max(0, c.paidSinceCutoff ?? 0));
+      const mustPay = r(Math.max(0, r(fullMust - paid)));
+      const fullNoInterest = r(Math.max(0, r(r(c.payToAvoidInterest) + msiPart - paid)));
       return {
         ...c,
         paid,
-        mustPay: r(Math.max(0, r(fullMust - paid))),
+        mustPay,
         msiPart,
-        fullNoInterest: r(Math.max(0, r(r(c.payToAvoidInterest) + msiPart - paid))),
+        fullNoInterest,
         deadline: c.dueDate < today ? today : c.dueDate,
-        overdue: c.dueDate < today,
+        // Una tarjeta ya pagada por completo no se marca vencida.
+        overdue: c.dueDate < today && (mustPay > 0 || fullNoInterest > 0),
       };
     })
     .sort((a, b) => (a.dueDate !== b.dueDate ? (a.dueDate < b.dueDate ? -1 : 1) : a.cardId - b.cardId));

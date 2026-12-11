@@ -18,6 +18,11 @@ namespace PantryManager.API.Models
         public int? CutoffDay { get; set; }
         public int? DueDay { get; set; }
         public bool IsActive { get; set; } = true;
+        // Solo vales: saldo capturado a mano (el estado de cuenta no lo trae) y la fecha a la que corresponde.
+        public decimal? Balance { get; set; }
+        public DateOnly? BalanceAsOf { get; set; }
+        // Cuándo se capturó: las compras del mismo día registradas después tampoco están en el saldo.
+        public DateTime? BalanceUpdatedAt { get; set; }
     }
 
     // Categoría de gasto con un nivel de subcategorías (Servicios > Luz).
@@ -68,6 +73,16 @@ namespace PantryManager.API.Models
         public int? CutoffDay { get; set; }
         public int? DueDay { get; set; }
         public bool IsActive { get; set; }
+        public decimal? Balance { get; set; }
+        public DateOnly? BalanceAsOf { get; set; }
+        // Compras con la tarjeta después de BalanceAsOf (o ese mismo día, registradas después de capturar el saldo); null si no hay saldo capturado.
+        public decimal? SpentSinceBalance { get; set; }
+    }
+
+    public class CardBalanceRequest
+    {
+        public decimal Balance { get; set; }
+        public DateOnly AsOf { get; set; }
     }
 
     public class CardRequest

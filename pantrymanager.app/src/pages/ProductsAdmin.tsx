@@ -14,6 +14,7 @@ import {
   Paper,
   Select,
   Snackbar,
+  InputAdornment,
   Table,
   TableBody,
   TableCell,
@@ -23,7 +24,8 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { Add, Delete, Edit } from "@mui/icons-material";
+import { Add, Delete, Edit, Search } from "@mui/icons-material";
+import PageContainer from "../components/PageContainer";
 import { useBackToClose } from "../hooks/useBackToClose";
 import api from "../api/client";
 import { Product } from "../types";
@@ -63,6 +65,7 @@ const ProductsAdmin = () => {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [formError, setFormError] = useState("");
   const [message, setMessage] = useState("");
+  const [search, setSearch] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -137,10 +140,16 @@ const ProductsAdmin = () => {
     }
   };
 
+  // Filtro local por nombre o código de barras.
+  const term = search.trim().toLowerCase();
+  const shown = term
+    ? products.filter((p) => p.name.toLowerCase().includes(term) || (p.barcode ?? "").toLowerCase().includes(term))
+    : products;
+
   const update = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
 
   return (
-    <Box sx={{ position: "relative", zIndex: 1, maxWidth: 960, mx: "auto", p: 2, pb: 6 }}>
+    <PageContainer sx={{ pb: 6, maxWidth: { xs: 960, md: 1200 }, px: { xs: 2, md: 4 }, pt: { xs: 2, md: 4 } }}>
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 2 }}>
         <Typography component="h1" variant="h4">
           Productos
@@ -157,8 +166,26 @@ const ProductsAdmin = () => {
         </Button>
       </Box>
 
-      <TableContainer component={Paper}>
-        <Table size="small">
+      <TextField
+        fullWidth
+        size="small"
+        placeholder="Buscar por nombre o código"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        slotProps={{
+          input: {
+            startAdornment: (
+              <InputAdornment position="start">
+                <Search fontSize="small" />
+              </InputAdornment>
+            ),
+          },
+        }}
+        sx={{ mb: 2 }}
+      />
+
+      <TableContainer component={Paper} sx={{ maxHeight: { md: "calc(100vh - 260px)" } }}>
+        <Table size="small" stickyHeader>
           <TableHead>
             <TableRow>
               <TableCell>Nombre</TableCell>
@@ -169,7 +196,7 @@ const ProductsAdmin = () => {
             </TableRow>
           </TableHead>
           <TableBody>
-            {products.map((product) => (
+            {shown.map((product) => (
               <TableRow key={product.id}>
                 <TableCell>{product.name}</TableCell>
                 <TableCell>{product.barcode ?? ""}</TableCell>
@@ -269,7 +296,7 @@ const ProductsAdmin = () => {
         message={message}
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
       />
-    </Box>
+    </PageContainer>
   );
 };
 

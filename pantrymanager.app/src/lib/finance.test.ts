@@ -216,6 +216,13 @@ describe("pagos ya hechos desde el corte", () => {
     expect(plan.lines[0]).toMatchObject({ amount: 200, fullNoInterest: 750, level: "partial", estimatedInterest: 22.92 });
   });
 
+  test("una tarjeta vencida pero pagada por completo no se marca vencida ni avisa", () => {
+    const vieja = { ...azul, dueDate: "2026-11-20", paidSinceCutoff: 1000 };
+    const plan = buildPaymentPlan({ today: TODAY, funds: 0, inflows: [], cards: [vieja] });
+    expect(plan.lines[0]).toMatchObject({ overdue: false, amount: 0, level: "full" });
+    expect(plan.warnings).toEqual([]);
+  });
+
   test("un pago total deja la tarjeta en full con 0 y sin avisos", () => {
     const plan = buildPaymentPlan({
       today: TODAY,
@@ -298,6 +305,9 @@ describe("cargos recurrentes", () => {
     cutoffDay: null,
     dueDay: null,
     annualRate: null,
+    balance: null,
+    balanceAsOf: null,
+    spentSinceBalance: null,
     isActive: true,
   };
 

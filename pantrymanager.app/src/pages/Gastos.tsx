@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Box, Chip, Fab, IconButton, Snackbar, Typography } from "@mui/material";
+import { Box, Button, Chip, Fab, IconButton, Snackbar, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import PageContainer from "../components/PageContainer";
 import api from "../api/client";
 import { Card, Expense, ExpenseCategory, ExpenseSummary, IncomeSource, InstallmentPlan, PaidSinceCutoff, RecurringCharge, StatementSummary } from "../types";
 import { errorMessage } from "../lib/errors";
@@ -18,6 +19,7 @@ import HealthView from "../components/gastos/HealthView";
 import PaymentDialog from "../components/gastos/PaymentDialog";
 import ExpenseDialog from "../components/gastos/ExpenseDialog";
 import CardDialog from "../components/gastos/CardDialog";
+import VoucherBalanceDialog from "../components/gastos/VoucherBalanceDialog";
 import CategoriesDialog from "../components/gastos/CategoriesDialog";
 import InstallmentDialog from "../components/gastos/InstallmentDialog";
 import RecurringDialog from "../components/gastos/RecurringDialog";
@@ -51,6 +53,7 @@ const Gastos = () => {
     });
   const [month, setMonth] = useState(currentKey);
   const [cards, setCards] = useState<Card[]>([]);
+  const [balanceCard, setBalanceCard] = useState<Card | null>(null);
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
   const [statements, setStatements] = useState<StatementSummary[]>([]);
   const [paidSinceCutoff, setPaidSinceCutoff] = useState<PaidSinceCutoff[]>([]);
@@ -167,12 +170,13 @@ const Gastos = () => {
   };
 
   return (
-    <Box sx={{ position: "relative", zIndex: 1, maxWidth: 520, mx: "auto", px: 2, pt: 2, pb: 12 }}>
+    <PageContainer sx={{ pb: 12 }}>
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 1 }}>
         <Typography component="h1" variant="h4" sx={{ lineHeight: 1.1 }}>
           Gastos
         </Typography>
-        <Box sx={{ display: "flex", alignItems: "center" }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: { md: 2 } }}>
+         <Box sx={{ display: "flex", alignItems: "center" }}>
           <IconButton aria-label="Mes anterior" onClick={() => setMonth(shiftMonth(month, -1))}>
             <ChevronLeftIcon />
           </IconButton>
@@ -182,10 +186,15 @@ const Gastos = () => {
           <IconButton aria-label="Mes siguiente" disabled={month >= currentKey} onClick={() => setMonth(shiftMonth(month, 1))}>
             <ChevronRightIcon />
           </IconButton>
+         </Box>
+          {/* Botón de escritorio; en teléfono se usa el Fab */}
+          <Button variant="contained" color="secondary" startIcon={<AddIcon />} onClick={openNew} sx={{ display: { xs: "none", md: "inline-flex" }, fontWeight: 800, textTransform: "none" }}>
+            Agregar gasto
+          </Button>
         </Box>
       </Box>
 
-      <Box sx={{ display: "flex", gap: 1, mb: 2, flexWrap: "wrap" }}>
+      <Box sx={{ display: "flex", gap: 1, mb: 2, flexWrap: { xs: "wrap", md: "nowrap" } }}>
         {VIEWS.map((v) => (
           <Chip
             key={v.id}
@@ -194,14 +203,14 @@ const Gastos = () => {
             color={view === v.id ? "primary" : "default"}
             variant={view === v.id ? "filled" : "outlined"}
             onClick={() => setView(v.id)}
-            sx={{ height: 44, borderRadius: 22, fontWeight: 700 }}
+            sx={{ height: { xs: 44, md: 36 }, borderRadius: 22, fontWeight: 700 }}
           />
         ))}
       </Box>
 
       {error && <Typography sx={{ color: "error.main", mb: 2 }}>{error}</Typography>}
 
-      {view === "resumen" && <ResumenView summary={summary} categories={categories} cards={cards} currentKey={currentKey} />}
+      {view === "resumen" && <ResumenView summary={summary} categories={categories} cards={cards} statements={statements} currentKey={currentKey} version={version} />}
       {view === "movimientos" && (
         <MovimientosView
           month={month}
@@ -232,6 +241,7 @@ const Gastos = () => {
             setCardOpen(true);
           }}
           onCategories={() => setCategoriesOpen(true)}
+          onSetBalance={setBalanceCard}
         />
       )}
       {view === "meses" && (
@@ -270,6 +280,7 @@ const Gastos = () => {
         onClick={openNew}
         aria-label="Agregar gasto"
         sx={{
+          display: { xs: "inline-flex", md: "none" },
           position: "fixed",
           right: 16,
           bottom: "calc(20px + env(safe-area-inset-bottom))",
@@ -295,6 +306,15 @@ const Gastos = () => {
           refresh();
         }}
         onCategoryCreated={() => void loadCategories()}
+      />
+      <VoucherBalanceDialog
+        open={balanceCard !== null}
+        card={balanceCard}
+        onClose={() => setBalanceCard(null)}
+        onSaved={() => {
+          setBalanceCard(null);
+          void loadCards();
+        }}
       />
       <CardDialog
         open={cardOpen}
@@ -371,7 +391,7 @@ const Gastos = () => {
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
         sx={{ mb: 12 }}
       />
-    </Box>
+    </PageContainer>
   );
 };
 

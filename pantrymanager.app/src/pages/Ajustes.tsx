@@ -1,30 +1,48 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Box,
   Button,
-  ButtonBase,
+  Chip,
+  CircularProgress,
   FormControlLabel,
   Switch,
   TextField,
   Typography,
 } from "@mui/material";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import PageContainer from "../components/PageContainer";
 import api from "../api/client";
 import { useAuth } from "../contexts/AuthContext";
 import { useAppTheme } from "../theme/ThemeContext";
-import { THEME_LIST } from "../theme/themes";
+import { AppUser } from "../types";
 import { errorMessage } from "../lib/errors";
 
 const Ajustes = () => {
-  const { isAdmin, logout } = useAuth();
-  const { themeId, setThemeId, tokens } = useAppTheme();
+  const { isAdmin, logout, username: currentUser } = useAuth();
+  const { tokens } = useAppTheme();
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [makeAdmin, setMakeAdmin] = useState(false);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const [users, setUsers] = useState<AppUser[] | null>(null);
+  const [usersError, setUsersError] = useState<string | null>(null);
+
+  const loadUsers = useCallback(async () => {
+    try {
+      const { data } = await api.get<AppUser[]>("/auth/users");
+      setUsers(data);
+      setUsersError(null);
+    } catch (error) {
+      setUsersError(errorMessage(error, "No se pudo cargar la lista de usuarios"));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAdmin) void loadUsers();
+  }, [isAdmin, loadUsers]);
 
   const createUser = async (e: FormEvent) => {
     e.preventDefault();
@@ -37,6 +55,7 @@ const Ajustes = () => {
       setUsername("");
       setPassword("");
       setMakeAdmin(false);
+      void loadUsers();
     } catch (error) {
       setResult({ ok: false, text: errorMessage(error, "No se pudo crear el usuario") });
     } finally {
@@ -45,74 +64,66 @@ const Ajustes = () => {
   };
 
   return (
-    <Box sx={{ position: "relative", zIndex: 1, maxWidth: 520, mx: "auto", px: 2, pt: 2, pb: 6 }}>
+    <PageContainer sx={{ pb: 6 }}>
       <Typography component="h1" variant="h4" sx={{ lineHeight: 1.1, mb: 2 }}>
         Ajustes
       </Typography>
 
-      <Typography component="h2" variant="h6" sx={{ mb: 1 }}>
-        Diseño
-      </Typography>
-      <Typography variant="body2" sx={{ mb: 1.5, color: "text.secondary" }}>
-        Se guarda en este teléfono.
-      </Typography>
+      {/* En escritorio: usuarios a la izquierda, crear usuario y sesión a la derecha. */}
+      <Box
+        sx={{
+          display: { md: "grid" },
+          gridTemplateColumns: { md: "minmax(0, 1.6fr) minmax(0, 1fr)" },
+          columnGap: { md: 4 },
+          alignItems: { md: "start" },
+        }}
+      >
+      <Box>
+      {isAdmin && (
+        <Box sx={{ mb: 4 }}>
+          <Typography component="h2" variant="h6" sx={{ mb: 1 }}>
+            Usuarios
+          </Typography>
 
-      <Box sx={{ display: "grid", gap: 1.25, mb: 4 }}>
-        {THEME_LIST.map((theme) => {
-          const selected = theme.id === themeId;
+          {usersError && <Alert severity="error">{usersError}</Alert>}
+          {!users && !usersError && <CircularProgress size={24} aria-label="Cargando usuarios" />}
 
-          return (
-            <ButtonBase
-              key={theme.id}
-              onClick={() => setThemeId(theme.id)}
-              aria-pressed={selected}
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1.5,
-                p: 1.5,
-                textAlign: "left",
-                justifyContent: "flex-start",
-                bgcolor: theme.bg,
-                color: theme.text,
-                fontFamily: theme.fontBody,
-                borderRadius: `${Math.min(theme.radius, 20)}px`,
-                border: selected ? `3px solid ${tokens.primary}` : `2px solid ${tokens.line}`,
-              }}
-            >
-              <Box
-                aria-hidden="true"
-                sx={{
-                  width: 56,
-                  height: 56,
-                  flexShrink: 0,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  bgcolor: theme.heroBg,
-                  color: theme.heroText,
-                  borderRadius: `${Math.min(theme.radius, 16)}px`,
-                  fontFamily: theme.fontDisplay,
-                  fontWeight: theme.totalWeight,
-                  fontSize: 18,
-                }}
-              >
-                $0
-              </Box>
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography sx={{ fontWeight: 800, fontFamily: theme.fontDisplay, color: theme.text }}>
-                  {theme.name}
-                </Typography>
-                <Typography variant="body2" sx={{ color: theme.muted }}>
-                  {theme.description}
-                </Typography>
-              </Box>
-              {selected && <CheckCircleIcon sx={{ color: tokens.primary }} aria-label="Elegido" />}
-            </ButtonBase>
-          );
-        })}
+          {users && (
+            <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
+              {users.map((u) => (
+                <Box
+                  component="li"
+                  key={u.id}
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1,
+                    minHeight: 56,
+                    px: 2,
+                    mb: 0.75,
+                    bgcolor: tokens.surface,
+                    borderRadius: `${tokens.radius}px`,
+                    border: u.username === currentUser ? `2px solid ${tokens.primary}` : undefined,
+                  }}
+                >
+                  <Typography sx={{ flex: 1, minWidth: 0, fontWeight: 700, overflowWrap: "anywhere" }}>
+                    {u.username}
+                    {u.username === currentUser && (
+                      <Typography component="span" variant="body2" sx={{ ml: 1, color: "text.secondary" }}>
+                        (tú)
+                      </Typography>
+                    )}
+                  </Typography>
+                  {u.isAdmin && <Chip size="small" color="primary" label="Administrador" />}
+                </Box>
+              ))}
+            </Box>
+          )}
+        </Box>
+      )}
       </Box>
 
+      <Box>
       {isAdmin && (
         <Box component="form" onSubmit={createUser} sx={{ mb: 4 }}>
           <Typography component="h2" variant="h6" sx={{ mb: 1 }}>
@@ -135,7 +146,7 @@ const Ajustes = () => {
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="off"
             margin="dense"
-            sx={{ bgcolor: tokens.surface }}
+            slotProps={{ input: { sx: { bgcolor: tokens.surface } } }}
           />
           <TextField
             fullWidth
@@ -146,7 +157,7 @@ const Ajustes = () => {
             autoComplete="new-password"
             margin="dense"
             helperText="Mínimo 8 caracteres"
-            sx={{ bgcolor: tokens.surface }}
+            slotProps={{ input: { sx: { bgcolor: tokens.surface } } }}
           />
           <FormControlLabel
             control={<Switch checked={makeAdmin} onChange={(e) => setMakeAdmin(e.target.checked)} />}
@@ -167,7 +178,9 @@ const Ajustes = () => {
       <Button variant="outlined" fullWidth onClick={logout}>
         Cerrar sesión
       </Button>
-    </Box>
+      </Box>
+      </Box>
+    </PageContainer>
   );
 };
 

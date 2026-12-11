@@ -1,9 +1,16 @@
 // Service worker mínimo: guarda la cubierta de la app para abrirla sin señal dentro del súper.
 // Las llamadas a la API no se guardan aquí; la lista y el catálogo se guardan en localStorage.
-const CACHE = "pantry-shell-v1";
+const CACHE = "pantry-shell-v2";
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.add("/index.html")));
+  // También el manifiesto y los íconos de "Gasto rápido", para que esa pantalla abra sin señal.
+  event.waitUntil(
+    caches
+      .open(CACHE)
+      .then((cache) =>
+        cache.addAll(["/index.html", "/manifest-gasto.json", "/gasto192.png", "/gasto512.png", "/gasto-maskable512.png"])
+      )
+  );
   self.skipWaiting();
 });
 

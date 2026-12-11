@@ -48,14 +48,12 @@ export const MascotBackground = () => {
         opacity: tokens.mascotOpacity,
       }}
     >
-      <FishMascot
-        size={210}
-        style={{ position: "absolute", left: -48, top: 150, transform: "rotate(-12deg)" }}
-      />
-      <ToastMascot
-        size={200}
-        style={{ position: "absolute", right: -40, bottom: 130, transform: "rotate(9deg)" }}
-      />
+      <Box sx={{ position: "absolute", left: { xs: -48, md: 190 }, top: { xs: 150, md: 120 } }}>
+        <FishMascot size={210} style={{ display: "block", transform: "rotate(-12deg)" }} />
+      </Box>
+      <Box sx={{ position: "absolute", right: -40, bottom: 130 }}>
+        <ToastMascot size={200} style={{ display: "block", transform: "rotate(9deg)" }} />
+      </Box>
     </Box>
   );
 };

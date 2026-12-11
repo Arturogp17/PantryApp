@@ -12,6 +12,7 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import RemoveIcon from "@mui/icons-material/Remove";
 import SearchIcon from "@mui/icons-material/Search";
+import PageContainer from "../components/PageContainer";
 import api from "../api/client";
 import { Product } from "../types";
 import { useAppTheme } from "../theme/ThemeContext";
@@ -22,6 +23,7 @@ import { enqueueAction, isOfflineError, loadOutbox, removeWhere } from "../lib/o
 import { formatQuantity, roundQuantity } from "../lib/money";
 import { unitLabel, unitStep } from "../lib/units";
 
+const MD = "@media (min-width:900px)";
 const OFFLINE_SAVED = "Guardado sin conexión. Se subirá solo.";
 
 // Último ajuste de stock pendiente de cada producto según la cola.
@@ -165,40 +167,47 @@ const Inventario = () => {
   };
 
   return (
-    <Box sx={{ position: "relative", zIndex: 1, maxWidth: 520, mx: "auto", px: 2, pt: 2, pb: 6 }}>
-      <Typography component="h1" variant="h4" sx={{ lineHeight: 1.1 }}>
-        Inventario
-      </Typography>
-      <Typography variant="body2" sx={{ mb: 2, color: "text.secondary" }}>
-        Lo que hay en casa. Se ajusta a mano.
-      </Typography>
+    <PageContainer sx={{ pb: 6 }}>
+      {/* En escritorio el título, la búsqueda y el filtro van en una sola fila. */}
+      <Box sx={{ display: { md: "flex" }, alignItems: { md: "center" }, gap: { md: 2 }, flexWrap: { md: "wrap" }, mb: { md: 2.5 } }}>
+        <Box sx={{ flex: { md: 1 }, minWidth: { md: 220 } }}>
+          <Typography component="h1" variant="h4" sx={{ lineHeight: 1.1 }}>
+            Inventario
+          </Typography>
+          <Typography variant="body2" sx={{ mb: { xs: 2, md: 0 }, color: "text.secondary" }}>
+            Lo que hay en casa. Se ajusta a mano.
+          </Typography>
+        </Box>
 
-      <TextField
-        fullWidth
-        size="small"
-        placeholder="Buscar producto"
-        value={filter}
-        onChange={(e) => setFilter(e.target.value)}
-        slotProps={{
-          input: {
-            startAdornment: (
-              <InputAdornment position="start">
-                <SearchIcon fontSize="small" />
-              </InputAdornment>
-            ),
-          },
-        }}
-        sx={{ bgcolor: tokens.surface, mb: 1 }}
-      />
-
-      <Box sx={{ mb: 2 }}>
-        <Chip
-          label="Solo los que se acabaron"
-          clickable
-          color={onlyLow ? "primary" : "default"}
-          variant={onlyLow ? "filled" : "outlined"}
-          onClick={() => setOnlyLow((v) => !v)}
+        <TextField
+          fullWidth
+          size="small"
+          placeholder="Buscar producto"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          slotProps={{
+            input: {
+              // El fondo va en el input (no en la raíz) para respetar el borde redondeado.
+              sx: { bgcolor: tokens.surface },
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchIcon fontSize="small" />
+                </InputAdornment>
+              ),
+            },
+          }}
+          sx={{ mb: { xs: 1, md: 0 }, width: { md: 300 } }}
         />
+
+        <Box sx={{ mb: { xs: 2, md: 0 } }}>
+          <Chip
+            label="Solo los que se acabaron"
+            clickable
+            color={onlyLow ? "primary" : "default"}
+            variant={onlyLow ? "filled" : "outlined"}
+            onClick={() => setOnlyLow((v) => !v)}
+          />
+        </Box>
       </Box>
 
       {loading && <Typography sx={{ color: "text.secondary" }}>Cargando…</Typography>}
@@ -211,20 +220,37 @@ const Inventario = () => {
         </Typography>
       )}
 
+      <Box sx={{ display: { md: "grid" }, gridTemplateColumns: { md: "repeat(3, minmax(0, 1fr))", lg: "repeat(4, minmax(0, 1fr))" }, gap: { md: 1.5 } }}>
       {visible.map((product) => {
         const step = unitStep(product.stockType);
         const isEditing = editing?.id === product.id;
         const empty = product.quantity <= 0;
 
         return (
-          <Box key={product.id} sx={{ py: 1, ...rowStyle(tokens), pr: 1 }}>
+          <Box
+            key={product.id}
+            sx={{
+              py: 1,
+              ...rowStyle(tokens),
+              pr: 1,
+              // Tarjeta compacta en escritorio.
+              [MD]: {
+                bgcolor: tokens.surface,
+                borderRadius: `${tokens.radius}px`,
+                mb: 0,
+                p: 1.5,
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "space-between",
+              },
+            }}
+          >
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography
                   sx={{
                     fontWeight: 700,
                     overflowWrap: "anywhere",
-                    textTransform: tokens.uppercaseNames ? "uppercase" : "none",
                   }}
                 >
                   {product.name}
@@ -238,7 +264,7 @@ const Inventario = () => {
                 aria-label={`Quitar de ${product.name}`}
                 onClick={() => void applyStock(product, product.quantity - step)}
                 disabled={empty}
-                sx={{ width: 44, height: 44 }}
+                sx={{ width: 44, height: 44, [MD]: { width: 36, height: 36, minWidth: 36, minHeight: 36 } }}
               >
                 <RemoveIcon />
               </IconButton>
@@ -256,19 +282,20 @@ const Inventario = () => {
                   if (e.key === "Enter") (e.target as HTMLInputElement).blur();
                 }}
                 slotProps={{
+                  input: { sx: { bgcolor: tokens.surface } },
                   htmlInput: {
                     inputMode: "decimal",
                     "aria-label": `Cantidad de ${product.name}`,
                     style: { textAlign: "center", fontWeight: 800, width: 52, padding: "8px 4px" },
                   },
                 }}
-                sx={{ bgcolor: tokens.surface }}
+                sx={{ [MD]: { "& input": { width: "44px !important" } } }}
               />
 
               <IconButton
                 aria-label={`Sumar a ${product.name}`}
                 onClick={() => void applyStock(product, product.quantity + step)}
-                sx={{ width: 44, height: 44 }}
+                sx={{ width: 44, height: 44, [MD]: { width: 36, height: 36, minWidth: 36, minHeight: 36 } }}
               >
                 <AddIcon />
               </IconButton>
@@ -287,6 +314,7 @@ const Inventario = () => {
           </Box>
         );
       })}
+      </Box>
 
       <Snackbar
         open={message !== ""}
@@ -295,7 +323,7 @@ const Inventario = () => {
         message={message}
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
       />
-    </Box>
+    </PageContainer>
   );
 };
 

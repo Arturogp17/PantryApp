@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 interface AuthContextType {
   isAdmin: boolean;
   isAuthenticated: boolean;
+  username: string | null;
   login: (token: string) => void;
   logout: () => void;
 }
@@ -12,18 +13,21 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType>({
   isAdmin: false,
   isAuthenticated: false,
+  username: null,
   login: () => {},
   logout: () => {},
 });
 
 const ROLE_CLAIM = "http://schemas.microsoft.com/ws/2008/06/identity/claims/role";
+const NAME_CLAIM = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier";
 
 interface AuthState {
   isAuthenticated: boolean;
   isAdmin: boolean;
+  username: string | null;
 }
 
-const LOGGED_OUT: AuthState = { isAuthenticated: false, isAdmin: false };
+const LOGGED_OUT: AuthState = { isAuthenticated: false, isAdmin: false, username: null };
 
 // Lee el estado de sesión a partir del token guardado. Se calcula al crear el contexto
 // para que una recarga en /super no pase antes por /login.
@@ -34,7 +38,12 @@ const stateFromToken = (token: string | null): AuthState => {
     const decoded = jwtDecode<{ exp: number; [key: string]: unknown }>(token);
     if (Date.now() >= decoded.exp * 1000) return LOGGED_OUT;
 
-    return { isAuthenticated: true, isAdmin: decoded[ROLE_CLAIM] === "Admin" };
+    const name = decoded[NAME_CLAIM];
+    return {
+      isAuthenticated: true,
+      isAdmin: decoded[ROLE_CLAIM] === "Admin",
+      username: typeof name === "string" ? name : null,
+    };
   } catch {
     return LOGGED_OUT;
   }

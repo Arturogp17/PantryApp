@@ -173,7 +173,8 @@ namespace PantryManager.API.Controllers
             Date = p.Date,
             Amount = p.Amount,
             Note = p.Note,
-            CreatedAt = p.CreatedAt
+            CreatedAt = p.CreatedAt,
+            Imported = p.ImportKey != null
         };
     }
 }

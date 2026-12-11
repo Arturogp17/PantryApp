@@ -25,7 +25,7 @@ const Panel = ({ title, children }: { title: string; children: ReactNode }) => (
   </Box>
 );
 
-const ChargeRow = ({ item, heroBg, heroText, border, onClick }: { item: RecurringCharge; heroBg: string; heroText: string; border: string; onClick: () => void }) => (
+const ChargeRow = ({ item, heroBg, heroText, onClick }: { item: RecurringCharge; heroBg: string; heroText: string; onClick: () => void }) => (
   <ButtonBase
     onClick={onClick}
     aria-label={`Editar ${item.name}`}
@@ -42,7 +42,7 @@ const ChargeRow = ({ item, heroBg, heroText, border, onClick }: { item: Recurrin
       opacity: item.isActive ? 1 : 0.6,
     }}
   >
-    <Box sx={{ flex: "0 0 52px", textAlign: "center", py: 0.75, borderRadius: "14px", bgcolor: heroBg, color: heroText, border }}>
+    <Box sx={{ flex: "0 0 52px", textAlign: "center", py: 0.75, borderRadius: "14px", bgcolor: heroBg, color: heroText }}>
       <Typography sx={{ fontSize: 20, fontWeight: 800, lineHeight: 1.1, color: "inherit" }}>{Number(item.nextDate.slice(8, 10))}</Typography>
       <Typography sx={{ fontSize: 12, fontWeight: 700, color: "inherit" }}>{monthShort(item.nextDate.slice(0, 7))}</Typography>
     </Box>
@@ -114,8 +114,6 @@ const RecurringView = ({ version, onAdd, onEdit }: Props) => {
           bgcolor: tokens.heroBg,
           color: tokens.heroText,
           borderRadius: `${Math.round(tokens.radius * 1.4)}px`,
-          border: tokens.border,
-          boxShadow: tokens.shadow,
         }}
       >
         <Typography sx={{ fontWeight: 700, fontSize: "0.875rem", color: tokens.heroLabel }}>Total fijo al mes</Typography>
@@ -141,16 +139,17 @@ const RecurringView = ({ version, onAdd, onEdit }: Props) => {
 
       <Panel title="Próximos cobros">
         {ordered.length === 0 && <Typography sx={{ fontWeight: 700 }}>Todavía no hay cargos recurrentes. Agrega uno con el botón de abajo.</Typography>}
-        {ordered.map((item) => (
-          <ChargeRow
-            key={item.id}
-            item={item}
-            heroBg={tokens.heroBg}
-            heroText={tokens.heroText}
-            border={tokens.border}
-            onClick={() => onEdit(item)}
-          />
-        ))}
+        <Box sx={{ display: { md: "grid" }, gridTemplateColumns: { md: "repeat(2, 1fr)" }, columnGap: { md: 3 } }}>
+          {ordered.map((item) => (
+            <ChargeRow
+              key={item.id}
+              item={item}
+              heroBg={tokens.heroBg}
+              heroText={tokens.heroText}
+              onClick={() => onEdit(item)}
+            />
+          ))}
+        </Box>
       </Panel>
 
       <Box sx={{ mt: 2 }}>

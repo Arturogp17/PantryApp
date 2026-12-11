@@ -153,9 +153,9 @@ describe("importar un estado", () => {
     expect(interest?.date).toBe("2026-11-18");
   });
 
-  test("las mensualidades y el abono no son gastos", () => {
+  test("las mensualidades y el abono no son gastos (el abono va como pago)", () => {
     expect(draft.expenses.some((e) => e.merchant.includes("TIENDA UNO"))).toBe(false);
-    expect(draft.skippedLineCount).toBe(2);
+    expect(draft.skippedLineCount).toBe(1);
   });
 
   test("importa el plan sin intereses y el plan con intereses en su última mensualidad", () => {
@@ -208,6 +208,33 @@ describe("importar un estado", () => {
     const matches = matchExistingExpenses(draft.expenses, existing, { id: 7 } as never);
     expect(matches.size).toBe(1);
     expect([...matches.values()][0].id).toBe(10);
+  });
+
+  const mkDraft = (importKey: string, date: string) =>
+    ({ importKey, date, amount: 500, merchant: "X", note: null, isInterest: false, line: null }) as never;
+
+  test("con montos iguales elige el gasto más cercano en fecha", () => {
+    const drafts = [mkDraft("a", "2026-11-01"), mkDraft("b", "2026-11-03")];
+    const existing = [
+      { id: 1, amount: 500, date: "2026-11-03", cardId: 7 },
+      { id: 2, amount: 500, date: "2026-11-01", cardId: 7 },
+    ] as never[];
+    const m = matchExistingExpenses(drafts, existing, { id: 7 } as never);
+    expect(m.get("a")?.id).toBe(2);
+    expect(m.get("b")?.id).toBe(1);
+  });
+
+  test("dos borradores iguales el mismo día con un solo gasto existente: solo uno se marca", () => {
+    const drafts = [mkDraft("a", "2026-11-01"), mkDraft("b", "2026-11-01")];
+    const existing = [{ id: 1, amount: 500, date: "2026-11-01", cardId: 7 }] as never[];
+    const m = matchExistingExpenses(drafts, existing, { id: 7 } as never);
+    expect(m.size).toBe(1);
+    expect(m.has("a")).toBe(true);
+  });
+
+  test("un gasto de otra tarjeta no se empareja", () => {
+    const existing = [{ id: 1, amount: 500, date: "2026-11-01", cardId: 8 }] as never[];
+    expect(matchExistingExpenses([mkDraft("a", "2026-11-01")], existing, { id: 7 } as never).size).toBe(0);
   });
 });
 

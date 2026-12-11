@@ -17,14 +17,15 @@ import {
 } from "@mui/material";
 import { useBackToClose } from "../../hooks/useBackToClose";
 import api from "../../api/client";
-import { Card, Expense, ExpenseCategory, StatementImportRequest, StatementImportResult } from "../../types";
+import { Card, CardPayment, Expense, ExpenseCategory, StatementImportRequest, StatementImportResult } from "../../types";
 import { errorMessage } from "../../lib/errors";
 import { CARD_COLORS, dateLabel, dayLabel, shiftDays } from "../../lib/expenses";
 import { formatMoney } from "../../lib/money";
 import { parseAnyStatement } from "../../lib/statements/parse";
 import { extractPdfLines } from "../../lib/statements/pdfText";
-import { buildDebitDraft, buildImportDraft, debitDefaultChecked, matchExistingExpenses } from "../../lib/statements/import";
-import type { ExpenseDraft, ImportDraft } from "../../lib/statements/import";
+import { buildDebitDraft, buildImportDraft, buildMovementsDraft, buildPaymentDrafts, buildVoucherDraft, debitDefaultChecked, matchExistingExpenses, matchManualPayment } from "../../lib/statements/import";
+import { cardEndsWith } from "../../lib/statements/banamexMovements";
+import type { ExpenseDraft, ImportDraft, PaymentDraft } from "../../lib/statements/import";
 import { suggestCategoryId } from "../../lib/statements/categorize";
 import { StatementParseError } from "../../lib/statements/types";
 import type { AnyStatement, DebitMovementKind, ParsedStatement } from "../../lib/statements/types";
@@ -50,7 +51,15 @@ interface CategoryOption {
 }
 
 const READ_NOTE = "El archivo se lee en tu teléfono y no se sube a ningún lado. Solo se guarda lo que confirmes.";
-const BANK_NAMES: Record<ParsedStatement["bank"], string> = { banamex: "Banamex", bbva: "BBVA" };
+const CARD_KIND_LABEL: Record<Card["kind"], string> = { credit: "Crédito", debit: "Débito", voucher: "Vales" };
+const BANK_NAMES: Record<AnyStatement["statement"]["bank"], string> = { banamex: "Banamex", bbva: "BBVA", vales: "Vales" };
+// La tarjeta de vales solo se usa en el súper: es la categoría de respaldo cuando no hay regla ni historial.
+const SUPER_CATEGORY = "super";
+const plain = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+// La API entrega máximo 100 gastos por página.
+const EXPENSES_PAGE = 100;
+// El PDF de vales es acumulado y cubre meses: se piden varias páginas, hasta este tope.
+const VOUCHER_MAX_EXPENSES = 500;
 // Sin reglas de aprendizaje: la categoría de intereses sale siempre de las reglas por texto.
 const INTEREST_MERCHANT = "Intereses y comisiones";
 // Valor del select de categoría que abre el diálogo de nueva categoría.
@@ -88,7 +97,8 @@ const Fact = ({ label, value }: { label: string; value: string }) => (
 interface ExpenseRowProps {
   row: ExpenseDraft;
   on: boolean;
-  captured: boolean;
+  // Gasto ya capturado que coincide con este renglón, si lo hay.
+  existing: Expense | null;
   // Tipo del movimiento de débito; undefined en crédito.
   tag?: string;
   categoryId: number | null;
@@ -98,7 +108,7 @@ interface ExpenseRowProps {
   onNewCategory: () => void;
 }
 
-const ExpenseRow = ({ row, on, captured, tag, categoryId, options, onToggle, onCategory, onNewCategory }: ExpenseRowProps) => {
+const ExpenseRow = ({ row, on, existing, tag, categoryId, options, onToggle, onCategory, onNewCategory }: ExpenseRowProps) => {
   const missing = on && categoryId === null;
   return (
     <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, py: 1, borderBottom: 1, borderColor: "divider", opacity: on ? 1 : 0.6 }}>
@@ -111,7 +121,7 @@ const ExpenseRow = ({ row, on, captured, tag, categoryId, options, onToggle, onC
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
           <Typography sx={{ fontWeight: 800, fontSize: 15, overflowWrap: "anywhere" }}>{row.merchant}</Typography>
-          {captured && <Chip label="Ya capturado" size="small" variant="outlined" />}
+          {existing && <Chip label={`Ya capturado: ${existing.merchant} ${dayLabel(existing.date)}`} size="small" variant="outlined" />}
           {tag && <Chip label={tag} size="small" variant="outlined" />}
         </Box>
         <Typography sx={{ fontSize: 13, color: "text.secondary" }}>{`${dayLabel(row.date)} · ${formatMoney(row.amount)}`}</Typography>
@@ -166,7 +176,7 @@ interface CardFromStatementProps {
 // Crea una tarjeta con lo que trae el estado. De crédito lleva corte, pago y tasa; de débito no lleva nada de eso.
 // Todo se puede corregir antes de guardar.
 const CardFromStatementDialog = ({ open, statement, onClose, onCreated }: CardFromStatementProps) => {
-  const isCredit = statement.type === "credit";
+  const isCredit = statement.type === "credit" || statement.type === "movements";
   const [name, setName] = useState("");
   const [bank, setBank] = useState("");
   const [last4, setLast4] = useState("");
@@ -185,7 +195,8 @@ const CardFromStatementDialog = ({ open, statement, onClose, onCreated }: CardFr
     const { bank: issuer, last4: digits } = statement.statement;
     setName(`${BANK_NAMES[issuer]} ·${digits}`);
     setBank(BANK_NAMES[issuer]);
-    setLast4(digits);
+    // La lista de movimientos puede traer solo 3 dígitos: se piden los 4.
+    setLast4(digits.length === 4 ? digits : "");
     if (statement.type === "credit") {
       setCutoff(String(Number(statement.statement.periodEnd.slice(8, 10))));
       setDue(String(Number(statement.statement.dueDate.slice(8, 10))));
@@ -214,7 +225,7 @@ const CardFromStatementDialog = ({ open, statement, onClose, onCreated }: CardFr
       const r = await api.post<Card>("/cards", {
         name: name.trim(),
         bank: bank.trim(),
-        kind: isCredit ? "credit" : "debit",
+        kind: isCredit ? "credit" : statement.type === "voucher" ? "voucher" : "debit",
         last4,
         color: CARD_COLORS[0],
         cutoffDay: isCredit ? dayValue(cutoff) : null,
@@ -245,7 +256,7 @@ const CardFromStatementDialog = ({ open, statement, onClose, onCreated }: CardFr
             slotProps={{ htmlInput: { maxLength: 80 } }}
           />
           <TextField label="Banco" value={bank} onChange={(e) => setBank(e.target.value)} slotProps={{ htmlInput: { maxLength: 40 } }} />
-          <Typography sx={{ fontSize: 14, color: "text.secondary" }}>{`Tipo: ${isCredit ? "crédito" : "débito"}`}</Typography>
+          <Typography sx={{ fontSize: 14, color: "text.secondary" }}>{`Tipo: ${isCredit ? "crédito" : statement.type === "voucher" ? "vales" : "débito"}`}</Typography>
           <TextField
             label="Últimos 4 dígitos"
             value={last4}
@@ -299,6 +310,23 @@ const CardFromStatementDialog = ({ open, statement, onClose, onCreated }: CardFr
   );
 };
 
+// Cuerpo que espera PUT /cards/{id}: el mismo que arma CardDialog. Al pasar a débito o vales se quitan corte, pago y tasa.
+const cardBody = (card: Card, changes: { kind?: Card["kind"]; last4?: string | null }) => {
+  const kind = changes.kind ?? card.kind;
+  const credit = kind === "credit";
+  return {
+    name: card.name,
+    bank: card.bank,
+    kind,
+    last4: changes.last4 !== undefined ? changes.last4 : card.last4 || null,
+    color: card.color,
+    cutoffDay: credit ? card.cutoffDay : null,
+    dueDay: credit ? card.dueDay : null,
+    annualRate: credit ? card.annualRate : null,
+    isActive: card.isActive,
+  };
+};
+
 const StatementImportDialog = ({ open, cards, categories, onClose, onImported, onCardCreated, onCategoryCreated }: Props) => {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down("sm"));
@@ -307,12 +335,17 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
   const [createdCards, setCreatedCards] = useState<Card[]>([]);
 
   // Las tarjetas recién creadas se suman mientras la página recarga la lista.
+  // Las editadas desde aquí (tipo o terminación) reemplazan a la de la lista hasta que la página recargue.
   const knownCards = useMemo(
-    () => [...cards, ...createdCards.filter((c) => !cards.some((x) => x.id === c.id))],
+    () => [
+      ...cards.map((c) => createdCards.find((x) => x.id === c.id) ?? c),
+      ...createdCards.filter((c) => !cards.some((x) => x.id === c.id)),
+    ],
     [cards, createdCards]
   );
   const creditCards = useMemo(() => knownCards.filter((c) => c.kind === "credit" && c.isActive), [knownCards]);
   const debitCards = useMemo(() => knownCards.filter((c) => c.kind === "debit" && c.isActive), [knownCards]);
+  const voucherCards = useMemo(() => knownCards.filter((c) => c.kind === "voucher" && c.isActive), [knownCards]);
   const options = useMemo(() => buildCategoryOptions(categories), [categories]);
 
   const [step, setStep] = useState<Step>("file");
@@ -323,22 +356,35 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
   const [copyNote, setCopyNote] = useState("");
   const [statement, setStatement] = useState<AnyStatement | null>(null);
   const [cardId, setCardId] = useState<number | null>(null);
+  // Tarjeta de otro tipo que el usuario quiere convertir; null si no hay ninguna elegida.
+  const [convertCard, setConvertCard] = useState<Card | null>(null);
+  const [cardSaving, setCardSaving] = useState(false);
+  const [cardError, setCardError] = useState("");
 
   // Vistas por tipo de estado. Crédito sigue igual; débito solo trae gastos.
   const parsed = statement?.type === "credit" ? statement.statement : null;
   const debit = statement?.type === "debit" ? statement.statement : null;
+  const movements = statement?.type === "movements" ? statement.statement : null;
   const debitOuts = debit ? debit.movements.filter((m) => m.direction === "out") : [];
   const debitDeposits = debit ? debit.movements.filter((m) => m.direction === "in") : [];
-  const accountCards = debit ? debitCards : creditCards;
+  const voucher = statement?.type === "voucher" ? statement.statement : null;
+  const voucherOuts = voucher ? voucher.movements.filter((m) => m.direction === "out") : [];
+  const voucherDeposits = voucher ? voucher.movements.filter((m) => m.direction === "in") : [];
+  const accountCards = debit ? debitCards : voucher ? voucherCards : creditCards;
 
   const [draft, setDraft] = useState<ImportDraft | null>(null);
   const [expensesLoaded, setExpensesLoaded] = useState(false);
   const [expensesLoading, setExpensesLoading] = useState(false);
   const [expensesError, setExpensesError] = useState("");
-  const [captured, setCaptured] = useState<Set<string>>(new Set());
+  const [captured, setCaptured] = useState<Map<string, Expense>>(new Map());
   const [picked, setPicked] = useState<Record<string, number | null>>({});
   // Los planes no tienen fila de revisión que esperar, así que sin valor cuentan como marcados.
   const [checked, setChecked] = useState<Record<string, boolean>>({});
+
+  // Abonos del estado o de la lista (solo crédito) y los pagos que ya hay registrados de la tarjeta.
+  const [paymentDrafts, setPaymentDrafts] = useState<PaymentDraft[]>([]);
+  const [paymentOn, setPaymentOn] = useState<Record<string, boolean>>({});
+  const [existingPayments, setExistingPayments] = useState<CardPayment[]>([]);
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -355,13 +401,19 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
     setCopyNote("");
     setStatement(null);
     setCardId(null);
+    setConvertCard(null);
+    setCardSaving(false);
+    setCardError("");
     setDraft(null);
     setExpensesLoaded(false);
     setExpensesLoading(false);
     setExpensesError("");
-    setCaptured(new Set());
+    setCaptured(new Map());
     setPicked({});
     setChecked({});
+    setPaymentDrafts([]);
+    setPaymentOn({});
+    setExistingPayments([]);
     setSaving(false);
     setSaveError("");
     setResult(null);
@@ -380,7 +432,27 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
   }, [open, resetAll]);
 
   const selectedCard = accountCards.find((c) => c.id === cardId) ?? null;
-  const noCardMatches = statement !== null && !accountCards.some((c) => c.last4 === statement.statement.last4);
+  const noCardMatches = statement !== null && !accountCards.some((c) => cardEndsWith(c.last4, statement.statement.last4));
+  // Tarjeta activa con esa terminación pero de otro tipo (p. ej. la de débito registrada como crédito).
+  const wrongKindCard =
+    statement !== null && noCardMatches
+      ? knownCards.find((c) => c.isActive && !accountCards.includes(c) && cardEndsWith(c.last4, statement.statement.last4)) ?? null
+      : null;
+  const statementDigits = statement?.statement.last4 ?? "";
+  const targetKind: Card["kind"] = debit ? "debit" : "voucher";
+  // Solo débito y vales: un estado de crédito no se pasa a una tarjeta de débito.
+  const canConvert = statement !== null && (debit !== null || voucher !== null);
+  const otherCards = canConvert
+    ? [
+        ...(wrongKindCard ? [wrongKindCard] : []),
+        ...knownCards.filter((c) => c.isActive && c.kind !== targetKind && c.id !== wrongKindCard?.id),
+      ]
+    : [];
+  // Con 4 dígitos exactos se puede corregir la terminación; la lista de movimientos a veces trae 3.
+  const digitsExact = /^[0-9]{4}$/.test(statementDigits);
+  const convertLast4Changes = convertCard !== null && digitsExact && convertCard.last4 !== statementDigits;
+  const needsLast4Update = selectedCard !== null && digitsExact && !cardEndsWith(selectedCard.last4, statementDigits);
+  const statementKindLabel = debit ? "débito" : voucher ? "vales" : "crédito";
   const isOn = (key: string): boolean => checked[key] ?? true;
 
   const chooseFile = async (file: File) => {
@@ -390,19 +462,21 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
     setCopyNote("");
     setStatement(null);
     setCardId(null);
+    setConvertCard(null);
+    setCardError("");
     try {
       const lines = await extractPdfLines(file);
       setReadLines(lines);
       const s = parseAnyStatement(lines);
       setStatement(s);
-      const accounts = s.type === "debit" ? debitCards : creditCards;
-      const match = accounts.find((c) => c.last4 !== null && c.last4 === s.statement.last4);
+      const accounts = s.type === "debit" ? debitCards : s.type === "voucher" ? voucherCards : creditCards;
+      const match = accounts.find((c) => cardEndsWith(c.last4, s.statement.last4));
       setCardId(match ? match.id : null);
     } catch (err) {
       setFileError(
         err instanceof StatementParseError
           ? err.message
-          : "No se pudo leer el archivo. Revisa que sea un estado de cuenta de Banamex o BBVA."
+          : "No se pudo leer el archivo. Revisa que sea un estado de cuenta de Banamex o BBVA, un envío de movimientos de Banamex o un resumen de movimientos de vales."
       );
     } finally {
       setReading(false);
@@ -423,6 +497,25 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
     // Se vacía para que volver a elegir el mismo archivo también dispare el cambio.
     e.target.value = "";
     if (file) void chooseFile(file);
+  };
+
+  // Guarda los cambios de una tarjeta existente y la deja seleccionada.
+  const saveCardChanges = async (card: Card, changes: { kind?: Card["kind"]; last4?: string | null }) => {
+    if (cardSaving) return;
+    setCardSaving(true);
+    setCardError("");
+    try {
+      const body = cardBody(card, changes);
+      const updated = (await api.put<Card>(`/cards/${card.id}`, body)).data;
+      setCreatedCards((prev) => [...prev.filter((c) => c.id !== updated.id), updated]);
+      setCardId(updated.id);
+      setConvertCard(null);
+      onCardCreated(updated);
+    } catch (err) {
+      setCardError(errorMessage(err, "No se pudo actualizar la tarjeta"));
+    } finally {
+      setCardSaving(false);
+    }
   };
 
   const onCardFormCreated = (card: Card) => {
@@ -446,34 +539,48 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
     setExpensesLoading(true);
     setExpensesError("");
     try {
-      const [recentRes, capturedRes] = await Promise.all([
+      const capturedParams = {
+        from: shiftDays(period.periodStart, -3),
+        to: shiftDays(period.periodEnd, 4),
+        cardId: card.id,
+      };
+      // Vales abarca meses: se pagina porque la API corta en 100 por llamada.
+      const fetchCaptured = async (): Promise<Expense[]> => {
+        if (statement.type !== "voucher") return (await api.get<Expense[]>("/expenses", { params: { ...capturedParams, take: 100 } })).data;
+        const all: Expense[] = [];
+        while (all.length < VOUCHER_MAX_EXPENSES) {
+          const page = (await api.get<Expense[]>("/expenses", { params: { ...capturedParams, skip: all.length, take: EXPENSES_PAGE } })).data;
+          all.push(...page);
+          if (page.length < EXPENSES_PAGE) break;
+        }
+        return all;
+      };
+      const wantsPayments = statement.type === "credit" || statement.type === "movements";
+      const [recentRes, capturedData, paymentsRes] = await Promise.all([
         api.get<Expense[]>("/expenses", { params: { take: 100 } }),
-        api.get<Expense[]>("/expenses", {
-          params: {
-            from: shiftDays(period.periodStart, -3),
-            to: shiftDays(period.periodEnd, 4),
-            cardId: card.id,
-            take: 100,
-          },
-        }),
+        fetchCaptured(),
+        wantsPayments ? api.get<CardPayment[]>("/card-payments", { params: { cardId: card.id } }) : Promise.resolve(null),
       ]);
+      setExistingPayments(paymentsRes?.data ?? []);
 
-      const matches = matchExistingExpenses(built.expenses, capturedRes.data, card);
+      const matches = matchExistingExpenses(built.expenses, capturedData, card);
+      const superId = categories.find((c) => c.parentId === null && plain(c.name) === SUPER_CATEGORY)?.id ?? null;
       const nextPicked: Record<string, number | null> = {};
       const nextChecked: Record<string, boolean> = {};
       // En débito, el renglón i corresponde al movimiento de salida i.
       built.expenses.forEach((d, i) => {
         nextPicked[d.importKey] = d.isInterest
           ? suggestCategoryId(INTEREST_MERCHANT, categories, [])
-          : suggestCategoryId(d.merchant, categories, recentRes.data);
-        const movement = debitOuts[i];
+          : suggestCategoryId(d.merchant, categories, recentRes.data) ?? (statement.type === "voucher" ? superId : null);
+        // Solo en débito el renglón i corresponde al movimiento de salida i.
+        const movement = statement.type === "debit" ? debitOuts[i] : undefined;
         const defaultOn = movement ? debitDefaultChecked(movement) : true;
         nextChecked[d.importKey] = defaultOn && !matches.has(d.importKey);
       });
 
       setPicked(nextPicked);
       setChecked((prev) => ({ ...prev, ...nextChecked }));
-      setCaptured(new Set(matches.keys()));
+      setCaptured(matches);
       setExpensesLoaded(true);
     } catch (err) {
       setExpensesError(errorMessage(err, "No se pudieron cargar los gastos ya capturados"));
@@ -487,11 +594,21 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
     const built: ImportDraft =
       statement.type === "credit"
         ? buildImportDraft(statement.statement)
-        : { expenses: buildDebitDraft(statement.statement), installments: [], skippedInstallments: [], skippedLineCount: 0 };
+        : statement.type === "movements"
+          ? buildMovementsDraft(statement.statement)
+          : statement.type === "voucher"
+            ? { expenses: buildVoucherDraft(statement.statement), installments: [], skippedInstallments: [], skippedLineCount: 0 }
+            : { expenses: buildDebitDraft(statement.statement), installments: [], skippedInstallments: [], skippedLineCount: 0 };
     setDraft(built);
+    // La clave usa la terminación guardada de la tarjeta, igual en la lista de movimientos y en el estado.
+    const paymentLines = statement.type === "credit" || statement.type === "movements" ? statement.statement.lines : [];
+    const payments = buildPaymentDrafts(selectedCard.last4 ?? statement.statement.last4, paymentLines);
+    setPaymentDrafts(payments);
+    setPaymentOn(Object.fromEntries(payments.map((p) => [p.importKey, p.selected])));
+    setExistingPayments([]);
     setPicked({});
     setChecked({});
-    setCaptured(new Set());
+    setCaptured(new Map());
     setExpensesLoaded(false);
     setExpensesError("");
     setStep("review");
@@ -512,11 +629,26 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
   const expenseRows = expensesLoaded && draft ? draft.expenses : [];
   const selectedExpenses = expenseRows.filter((d) => isOn(d.importKey));
   const selectedPlans = draft ? draft.installments.filter((p) => isOn(p.importKey)) : [];
+  const selectedPayments = paymentDrafts.filter((p) => paymentOn[p.importKey] ?? p.selected);
+  // Vista previa de qué pago manual se actualizaría; el servidor aplica la misma regla.
+  const paymentMatches = useMemo(() => {
+    const claimed = new Set<number>();
+    const map = new Map<string, CardPayment>();
+    for (const p of paymentDrafts) {
+      if (!(paymentOn[p.importKey] ?? p.selected)) continue;
+      const found = matchManualPayment(p, existingPayments, claimed);
+      if (found) {
+        claimed.add(found.id);
+        map.set(p.importKey, found);
+      }
+    }
+    return map;
+  }, [paymentDrafts, paymentOn, existingPayments]);
   const missingCategory = selectedExpenses.some((d) => (picked[d.importKey] ?? null) === null);
   const canImport =
     !saving &&
     expensesLoaded &&
-    selectedExpenses.length + selectedPlans.length > 0 &&
+    selectedExpenses.length + selectedPlans.length + selectedPayments.length > 0 &&
     !missingCategory;
 
   const importNow = async () => {
@@ -551,6 +683,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
 
     const body: StatementImportRequest = {
       cardId,
+      movementsOnly: movements !== null,
       statement:
         parsed === null
           ? null
@@ -570,6 +703,12 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
             },
       installments,
       expenses,
+      payments: selectedPayments.map((p) => ({
+        importKey: p.importKey,
+        date: p.date,
+        amount: p.amount,
+        description: p.description || null,
+      })),
     };
 
     setSaving(true);
@@ -579,7 +718,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
       setResult(r.data);
       setStep("done");
     } catch (err) {
-      setSaveError(errorMessage(err, "No se pudo importar el estado de cuenta"));
+      setSaveError(errorMessage(err, movements ? "No se pudieron importar los movimientos" : "No se pudo importar el estado de cuenta"));
     } finally {
       setSaving(false);
     }
@@ -610,7 +749,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
 
               <Box>
                 <Button variant="contained" fullWidth disabled={reading} onClick={() => inputRef.current?.click()}>
-                  Elegir PDF del estado de cuenta
+                  Elegir PDF del estado o de movimientos
                 </Button>
                 <input ref={inputRef} type="file" accept="application/pdf" hidden onChange={onFileChange} />
               </Box>
@@ -629,12 +768,16 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
               {statement && !reading && (
                 <>
                   <Typography sx={{ fontSize: 14 }}>
-                    {debit
+                    {voucher
+                      ? `Movimientos de la tarjeta de vales ·${voucher.last4} del ${dateLabel(voucher.periodStart)} al ${dateLabel(voucher.periodEnd)}.`
+                      : debit
                       ? `Cuenta de débito de ${BANK_NAMES[debit.bank]}, periodo al ${dateLabel(debit.periodEnd)}.`
-                      : `Estado de ${BANK_NAMES[statement.statement.bank]} con corte ${dateLabel(statement.statement.periodEnd)}.`}
+                      : movements
+                        ? `Movimientos de ${BANK_NAMES[movements.bank]} ·${movements.last4} antes del corte, pedidos el ${dateLabel(movements.periodEnd)}.`
+                        : `Estado de ${BANK_NAMES[statement.statement.bank]} con corte ${dateLabel(statement.statement.periodEnd)}.`}
                   </Typography>
                   <Box>
-                    <Typography sx={{ fontWeight: 800, fontSize: 14, mb: 1 }}>{debit ? "Tarjeta de débito" : "Tarjeta de crédito"}</Typography>
+                    <Typography sx={{ fontWeight: 800, fontSize: 14, mb: 1 }}>{debit ? "Tarjeta de débito" : voucher ? "Tarjeta de vales" : "Tarjeta de crédito"}</Typography>
                     <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
                       {accountCards.map((c) => (
                         <Chip
@@ -643,20 +786,82 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
                           clickable
                           color={cardId === c.id ? "primary" : "default"}
                           variant={cardId === c.id ? "filled" : "outlined"}
-                          onClick={() => setCardId(c.id)}
+                          onClick={() => {
+                            setCardId(c.id);
+                            setConvertCard(null);
+                            setCardError("");
+                          }}
                           sx={{ height: 44 }}
                         />
                       ))}
                     </Box>
-                    {noCardMatches && (
+                    {needsLast4Update && selectedCard && (
+                      <Button size="small" sx={{ mt: 0.5 }} disabled={cardSaving} onClick={() => void saveCardChanges(selectedCard, { last4: statementDigits })}>
+                        {`Actualizar terminación a ${statementDigits}`}
+                      </Button>
+                    )}
+                    {wrongKindCard && (
+                      // No se ofrece crear tarjeta: duplicaría la que ya existe con otro tipo.
+                      <Alert severity="warning" sx={{ mt: 1.5 }}>
+                        {`Tu tarjeta ${wrongKindCard.name}${wrongKindCard.last4 ? ` ·${wrongKindCard.last4}` : ""} termina en ${statement.statement.last4} pero está registrada como ${CARD_KIND_LABEL[wrongKindCard.kind].toLowerCase()}. ${
+                          canConvert
+                            ? `Elígela abajo en «¿Tu tarjeta no aparece?» para cambiarla a ${statementKindLabel}.`
+                            : `Este archivo es de ${statementKindLabel}: cámbiale el tipo en Tarjetas (toca la tarjeta para editarla) y vuelve a importar.`
+                        }`}
+                      </Alert>
+                    )}
+                    {noCardMatches && !wrongKindCard && (
                       <>
                         <Alert severity="warning" sx={{ mt: 1.5 }}>
-                          {`Ninguna tarjeta termina en ${statement.statement.last4}. Elige una o agrégala en Tarjetas.`}
+                          {debit && debitCards.length === 0
+                            ? "No tienes tarjetas de débito registradas."
+                            : `Ninguna tarjeta termina en ${statement.statement.last4}. Elige una o agrégala en Tarjetas.`}
                         </Alert>
                         <Button variant="outlined" fullWidth sx={{ mt: 1, minHeight: 44 }} onClick={() => setCardFormOpen(true)}>
                           Crear tarjeta con los datos del estado
                         </Button>
                       </>
+                    )}
+                    {otherCards.length > 0 && (
+                      <Box sx={{ mt: 2 }}>
+                        <Typography sx={{ fontWeight: 800, fontSize: 14, mb: 1 }}>¿Tu tarjeta no aparece?</Typography>
+                        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+                          {otherCards.map((c) => (
+                            <Chip
+                              key={c.id}
+                              label={`${c.last4 ? `${c.name} ·${c.last4}` : c.name} (${CARD_KIND_LABEL[c.kind].toLowerCase()})`}
+                              clickable
+                              color={convertCard?.id === c.id ? "primary" : "default"}
+                              variant="outlined"
+                              onClick={() => {
+                                setConvertCard(c);
+                                setCardError("");
+                              }}
+                              sx={{ height: 44 }}
+                            />
+                          ))}
+                        </Box>
+                        {convertCard && (
+                          <Alert severity="info" sx={{ mt: 1.5 }}>
+                            {`Se guardará ${convertCard.name} como tarjeta de ${statementKindLabel}${convertLast4Changes ? ` y con terminación ${statementDigits}` : ""}. Al ser de ${statementKindLabel} pierde el corte, el pago y la tasa. Si esta tarjeta tiene estados de cuenta de crédito o meses sin intereses, no la cambies.`}
+                            <Box sx={{ mt: 1 }}>
+                              <Button
+                                variant="contained"
+                                size="small"
+                                disabled={cardSaving}
+                                onClick={() => void saveCardChanges(convertCard, { kind: targetKind, last4: convertLast4Changes ? statementDigits : undefined })}
+                              >
+                                {cardSaving ? "Guardando…" : "Cambiar y usarla"}
+                              </Button>
+                            </Box>
+                          </Alert>
+                        )}
+                      </Box>
+                    )}
+                    {cardError && (
+                      <Alert severity="error" sx={{ mt: 1.5 }}>
+                        {cardError}
+                      </Alert>
                     )}
                     <CardFromStatementDialog
                       open={cardFormOpen}
@@ -666,7 +871,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
                     />
                   </Box>
                   <Button variant="contained" fullWidth disabled={!selectedCard} onClick={startReview}>
-                    Revisar estado
+                    {movements ? "Revisar movimientos" : "Revisar estado"}
                   </Button>
                 </>
               )}
@@ -696,6 +901,34 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
                     </Alert>
                   )}
                 </>
+              )}
+
+              {movements && draft && (
+                <>
+                  <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+                    <Fact label="Banco" value={BANK_NAMES[movements.bank]} />
+                    <Fact label="Movimientos" value={`${dateLabel(movements.periodStart)} al ${dateLabel(movements.periodEnd)}`} />
+                  </Box>
+                  <Alert severity="info">
+                    Es la lista antes de la fecha de corte. Cuando importes el estado de cuenta, estos gastos saldrán como ya capturados y no se duplican. Si pides la lista otra vez, solo se agregan los movimientos nuevos.
+                  </Alert>
+                  {draft.skippedLineCount > 0 && (
+                    <Typography sx={{ fontSize: 13, color: "text.secondary" }}>
+                      {`${draft.skippedLineCount} renglones no se importan como gasto: mensualidades de planes a meses, que llegan con el estado de cuenta.`}
+                    </Typography>
+                  )}
+                </>
+              )}
+
+              {voucher && (
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+                  <Fact label="Tarjeta" value={`Vales ·${voucher.last4}`} />
+                  <Fact label="Movimientos" value={`${dateLabel(voucher.periodStart)} al ${dateLabel(voucher.periodEnd)}`} />
+                  <Fact label="Compras" value={`${voucherOuts.length} por ${formatMoney(voucherOuts.reduce((sum, m) => sum + m.amount, 0))}`} />
+                  <Typography sx={{ fontSize: 13, color: "text.secondary" }}>
+                    {`Depósitos: ${voucherDeposits.length} por ${formatMoney(voucherDeposits.reduce((sum, m) => sum + m.amount, 0))}. No se importan; el saldo de vales sale del ingreso que registraste.`}
+                  </Typography>
+                </Box>
               )}
 
               {debit && (
@@ -794,13 +1027,13 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
                       </Box>
                     </Box>
                     {draft.expenses.map((d, i) => {
-                      const movement = debitOuts[i];
+                      const movement = debit ? debitOuts[i] : undefined;
                       return (
                         <ExpenseRow
                           key={d.importKey}
                           row={d}
                           on={isOn(d.importKey)}
-                          captured={captured.has(d.importKey)}
+                          existing={captured.get(d.importKey) ?? null}
                           tag={movement ? DEBIT_KIND_LABEL[movement.kind] : undefined}
                           categoryId={picked[d.importKey] ?? null}
                           options={options}
@@ -824,6 +1057,41 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
                 )}
               </Box>
 
+              {expensesLoaded && paymentDrafts.length > 0 && (
+                <Box>
+                  <Typography sx={{ fontWeight: 800, fontSize: 14, mb: 0.5 }}>{`Pagos a la tarjeta (${paymentDrafts.length})`}</Typography>
+                  {paymentDrafts.map((p) => {
+                    const on = paymentOn[p.importKey] ?? p.selected;
+                    const match = paymentMatches.get(p.importKey);
+                    return (
+                      <Box
+                        key={p.importKey}
+                        sx={{ display: "flex", alignItems: "flex-start", gap: 1, py: 1, borderBottom: 1, borderColor: "divider", opacity: on ? 1 : 0.6 }}
+                      >
+                        <Checkbox
+                          checked={on}
+                          onChange={(e) => setPaymentOn((prev) => ({ ...prev, [p.importKey]: e.target.checked }))}
+                          slotProps={{ input: { "aria-label": `Importar pago del ${dateLabel(p.date)}` } }}
+                          sx={{ mt: 0.5, p: 1 }}
+                        />
+                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                          <Typography sx={{ fontWeight: 800, fontSize: 15 }}>{`${formatMoney(p.amount)} · ${dateLabel(p.date)}`}</Typography>
+                          <Typography sx={{ fontSize: 13, color: "text.secondary", overflowWrap: "anywhere" }}>{p.description}</Typography>
+                          {on && (
+                            <Typography sx={{ fontSize: 13, fontWeight: 700, color: match ? "warning.dark" : "text.secondary" }}>
+                              {match ? `Coincide con tu pago del ${dateLabel(match.date)}: se cambia la fecha` : "Se agrega como pago"}
+                            </Typography>
+                          )}
+                        </Box>
+                      </Box>
+                    );
+                  })}
+                  <Typography sx={{ fontSize: 13, color: "text.secondary", mt: 1 }}>
+                    Si ya habías registrado el pago con el mismo monto, solo se cambia su fecha. Los pagos ya importados se omiten.
+                  </Typography>
+                </Box>
+              )}
+
               {saveError && <Alert severity="error">{saveError}</Alert>}
             </>
           )}
@@ -838,7 +1106,11 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
 
           {step === "done" && result && (
             <Alert severity="success">
-              {`Se importaron ${result.expensesCreated} gastos (${result.expensesSkipped} ya estaban) y ${result.plansCreated} planes (${result.plansSkipped} ya estaban).`}
+              {`Se importaron ${result.expensesCreated} gastos (${result.expensesSkipped} ya estaban) y ${result.plansCreated} planes (${result.plansSkipped} ya estaban).${
+                result.paymentsCreated + result.paymentsMatched > 0
+                  ? ` Pagos: ${result.paymentsCreated} agregados y ${result.paymentsMatched} con fecha actualizada.`
+                  : ""
+              }`}
             </Alert>
           )}
         </Box>
@@ -858,7 +1130,7 @@ const StatementImportDialog = ({ open, cards, categories, onClose, onImported, o
             <Button variant="contained" onClick={importNow} disabled={!canImport}>
               {saving
                 ? "Importando…"
-                : debit
+                : debit || movements || voucher
                   ? `Importar ${selectedExpenses.length} gastos`
                   : `Importar ${selectedExpenses.length} gastos y ${selectedPlans.length} planes`}
             </Button>

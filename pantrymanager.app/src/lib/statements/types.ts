@@ -95,4 +95,44 @@ export interface DebitStatement {
   reconciles: boolean;
 }
 
-export type AnyStatement = { type: "credit"; statement: ParsedStatement } | { type: "debit"; statement: DebitStatement };
+// "Envío de movimientos" de Banamex: lo que lleva el periodo de una tarjeta de crédito antes de la fecha de corte.
+// No trae saldos ni fechas de pago; solo movimientos. Se importa como gastos sueltos, sin estado de cuenta.
+export interface MovementsList {
+  bank: "banamex";
+  // Los dígitos que trae el PDF ("886" de "**886"). Pueden ser 3 o 4: la tarjeta se busca por terminación.
+  last4: string;
+  // Nombre del producto que trae el PDF ("Explora"), o null.
+  product: string | null;
+  // Fecha del primer movimiento de la lista.
+  periodStart: string;
+  // Día en que se pidió la lista ("Solicitados el 11/12/2026"). Los movimientos llegan hasta ahí.
+  periodEnd: string;
+  lines: StatementLine[];
+}
+
+// "Resumen de movimientos" de una tarjeta de vales: lista acumulada, sin saldos ni totales.
+export interface VoucherMovement {
+  date: string;
+  // "13:20" del renglón siguiente, o null si no viene.
+  time: string | null;
+  // "Compra", "Transferencia", "Abono"...
+  detail: string;
+  merchant: string;
+  amount: number;
+  direction: "out" | "in";
+}
+
+export interface VoucherStatement {
+  bank: "vales";
+  last4: string;
+  // Fecha del movimiento más antiguo y del más reciente.
+  periodStart: string;
+  periodEnd: string;
+  movements: VoucherMovement[];
+}
+
+export type AnyStatement =
+  | { type: "credit"; statement: ParsedStatement }
+  | { type: "debit"; statement: DebitStatement }
+  | { type: "movements"; statement: MovementsList }
+  | { type: "voucher"; statement: VoucherStatement };

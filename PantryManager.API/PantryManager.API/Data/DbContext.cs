@@ -78,6 +78,7 @@ namespace PantryManager.API.Data
             modelBuilder.Entity<Card>().Property(c => c.Last4).HasMaxLength(4);
             modelBuilder.Entity<Card>().Property(c => c.Color).HasMaxLength(7);
             modelBuilder.Entity<Card>().Property(c => c.AnnualRate).HasPrecision(9, 4);
+            modelBuilder.Entity<Card>().Property(c => c.Balance).HasPrecision(18, 2);
 
             modelBuilder.Entity<ExpenseCategory>().Property(c => c.Name).HasMaxLength(60);
             modelBuilder.Entity<ExpenseCategory>().Property(c => c.Color).HasMaxLength(7);
@@ -183,6 +184,11 @@ namespace PantryManager.API.Data
             modelBuilder.Entity<CardPayment>().Property(p => p.Amount).HasPrecision(18, 2);
             modelBuilder.Entity<CardPayment>().Property(p => p.Note).HasMaxLength(300);
             modelBuilder.Entity<CardPayment>().Property(p => p.CreatedBy).HasMaxLength(60);
+            modelBuilder.Entity<CardPayment>().Property(p => p.ImportKey).HasMaxLength(120);
+            modelBuilder.Entity<CardPayment>()
+                .HasIndex(p => new { p.CardId, p.ImportKey })
+                .IsUnique()
+                .HasFilter("[ImportKey] IS NOT NULL");
             modelBuilder.Entity<CardPayment>()
                 .HasOne(p => p.Card)
                 .WithMany()

@@ -11,6 +11,7 @@ import Compras from "./pages/Compras";
 import Gastos from "./pages/Gastos";
 import Ajustes from "./pages/Ajustes";
 import ProductsAdmin from "./pages/ProductsAdmin";
+import GastoRapido from "./pages/GastoRapido";
 
 function App() {
   return (
@@ -21,6 +22,8 @@ function App() {
           <Route path="/login" element={<Login />} />
 
           <Route element={<ProtectedRoute />}>
+            {/* Pantalla mínima, sin barra de navegación, para capturar gastos al vuelo. */}
+            <Route path="/gasto-rapido" element={<GastoRapido />} />
             <Route element={<AppShell />}>
               <Route path="/super" element={<Super />} />
               <Route path="/compras" element={<Compras />} />

@@ -15,6 +15,8 @@ namespace PantryManager.API.Models
 
         // Lo genera el cliente para que reenviar un pago no lo registre dos veces.
         public Guid? ClientRequestId { get; set; }
+        // Clave del pago leído de un estado de cuenta o lista de movimientos; null si se registró a mano.
+        public string? ImportKey { get; set; }
         public string CreatedBy { get; set; } = "";
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
@@ -27,6 +29,8 @@ namespace PantryManager.API.Models
         public decimal Amount { get; set; }
         public string? Note { get; set; }
         public DateTime CreatedAt { get; set; }
+        // true si el pago viene de un estado de cuenta.
+        public bool Imported { get; set; }
     }
 
     public class CardPaymentRequest

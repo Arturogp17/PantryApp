@@ -16,6 +16,9 @@ namespace PantryManager.API.Controllers
     {
         private const int MaxExpensesPerImport = 500;
         private const int MaxPlansPerImport = 50;
+        private const int MaxPaymentsPerImport = 100;
+        private const int PaymentMatchWindowDays = 20;
+        private const int SameImportedPaymentDays = 3;
         private const decimal MaxAmount = 99999999;
 
         private readonly PantryContext _context;
@@ -32,13 +35,20 @@ namespace PantryManager.API.Controllers
         {
             var card = await _context.Cards.FindAsync(request.CardId);
             if (card == null) return BadRequest(new { Message = "La tarjeta no existe" });
-            if (card.Kind != "credit" && card.Kind != "debit") return BadRequest(new { Message = "Los estados de cuenta solo se pueden importar a tarjetas de crédito o débito" });
+            // Vales se importa igual que débito: solo gastos, sin estado ni planes.
+            if (card.Kind != "credit" && card.Kind != "debit" && card.Kind != "voucher") return BadRequest(new { Message = "Los estados de cuenta solo se pueden importar a tarjetas de crédito, débito o vales" });
             if (!card.IsActive) return BadRequest(new { Message = "La tarjeta está desactivada" });
             var isCredit = card.Kind == "credit";
 
             // En débito no hay estado de cuenta: si el request lo trae, no se valida ni se guarda.
             var data = request.Statement;
-            if (isCredit)
+            if (request.MovementsOnly)
+            {
+                if (!isCredit) return BadRequest(new { Message = "La lista de movimientos solo se importa a tarjetas de crédito" });
+                if (data != null) return BadRequest(new { Message = "La lista de movimientos no lleva estado de cuenta" });
+                if (request.Installments is { Count: > 0 }) return BadRequest(new { Message = "La lista de movimientos no trae planes a meses" });
+            }
+            else if (isCredit)
             {
                 if (data == null) return BadRequest(new { Message = "Falta el estado de cuenta" });
                 var statementError = ValidateStatement(data);
@@ -48,6 +58,9 @@ namespace PantryManager.API.Controllers
             var installments = request.Installments ?? new List<StatementInstallmentRequest>();
             var expenses = request.Expenses ?? new List<StatementExpenseRequest>();
             if (!isCredit && installments.Count > 0) return BadRequest(new { Message = "Los estados de débito no traen planes a meses" });
+            var payments = request.Payments ?? new List<StatementPaymentRequest>();
+            if (!isCredit && payments.Count > 0) return BadRequest(new { Message = "Los pagos solo se importan a tarjetas de crédito" });
+            if (payments.Count > MaxPaymentsPerImport) return BadRequest(new { Message = "Máximo 100 pagos por importación" });
             if (installments.Count > MaxPlansPerImport) return BadRequest(new { Message = "Máximo 50 planes por importación" });
             if (expenses.Count > MaxExpensesPerImport) return BadRequest(new { Message = "Máximo 500 gastos por importación" });
 
@@ -60,6 +73,12 @@ namespace PantryManager.API.Controllers
             foreach (var expense in expenses)
             {
                 var error = ValidateExpense(expense);
+                if (error != null) return BadRequest(new { Message = error });
+            }
+
+            foreach (var payment in payments)
+            {
+                var error = ValidatePayment(payment);
                 if (error != null) return BadRequest(new { Message = error });
             }
 
@@ -91,7 +110,7 @@ namespace PantryManager.API.Controllers
 
             // Solo las tarjetas de crédito guardan estado. En débito no se toca CardStatement ni los datos de la tarjeta.
             CardStatement? statement = null;
-            if (isCredit && data != null)
+            if (isCredit && !request.MovementsOnly && data != null)
             {
                 // Un estado por tarjeta y fecha de corte: reimportar el mismo lo actualiza.
                 var periodEnd = data.PeriodEnd;
@@ -167,6 +186,84 @@ namespace PantryManager.API.Controllers
                 plansCreated++;
             }
 
+            // Los abonos que trae un estado casi siempre son el pago del corte anterior. Como "pagado desde el corte"
+            // cuenta por la fecha del pago, cada pago cae solo en el periodo que le toca. Nunca se toca AvailableFunds:
+            // el dinero ya salió cuando se pagó.
+            var paymentsCreated = 0;
+            var paymentsMatched = 0;
+            var paymentsSkipped = 0;
+            if (payments.Count > 0)
+            {
+                var paymentKeys = payments.Select(p => ImportKeyOf(p.ImportKey)).Distinct().ToList();
+                var existingPaymentKeys = (await _context.CardPayments
+                    .Where(p => p.CardId == request.CardId && p.ImportKey != null && paymentKeys.Contains(p.ImportKey))
+                    .Select(p => p.ImportKey)
+                    .ToListAsync()).ToHashSet();
+
+                var manualPayments = await _context.CardPayments
+                    .Where(p => p.CardId == request.CardId && p.ImportKey == null)
+                    .ToListAsync();
+
+                // Pagos ya importados con otra clave: la lista de movimientos y el estado pueden traer el mismo abono
+                // con uno o dos días de diferencia. Mismo monto a 3 días o menos se toma como el mismo pago.
+                var importedPayments = await _context.CardPayments
+                    .Where(p => p.CardId == request.CardId && p.ImportKey != null && !paymentKeys.Contains(p.ImportKey))
+                    .Select(p => new { p.Id, p.Date, p.Amount })
+                    .ToListAsync();
+
+                var seenPaymentKeys = new HashSet<string>();
+                var claimedIds = new HashSet<int>();
+                foreach (var item in payments)
+                {
+                    var key = ImportKeyOf(item.ImportKey);
+                    if (existingPaymentKeys.Contains(key) || !seenPaymentKeys.Add(key))
+                    {
+                        paymentsSkipped++;
+                        continue;
+                    }
+
+                    var amount = RoundMoney(item.Amount);
+                    var match = manualPayments
+                        .Where(p => p.Amount == amount && !claimedIds.Contains(p.Id)
+                            && Math.Abs(p.Date.DayNumber - item.Date.DayNumber) <= PaymentMatchWindowDays)
+                        .OrderBy(p => Math.Abs(p.Date.DayNumber - item.Date.DayNumber))
+                        .ThenBy(p => p.Id)
+                        .FirstOrDefault();
+                    if (match != null)
+                    {
+                        claimedIds.Add(match.Id);
+                        match.Date = item.Date;
+                        match.ImportKey = key;
+                        paymentsMatched++;
+                        continue;
+                    }
+
+                    var sameImported = importedPayments
+                        .Where(p => p.Amount == amount && !claimedIds.Contains(p.Id)
+                            && Math.Abs(p.Date.DayNumber - item.Date.DayNumber) <= SameImportedPaymentDays)
+                        .OrderBy(p => Math.Abs(p.Date.DayNumber - item.Date.DayNumber))
+                        .FirstOrDefault();
+                    if (sameImported != null)
+                    {
+                        claimedIds.Add(sameImported.Id);
+                        paymentsSkipped++;
+                        continue;
+                    }
+
+                    _context.CardPayments.Add(new CardPayment
+                    {
+                        CardId = request.CardId,
+                        Date = item.Date,
+                        Amount = amount,
+                        Note = TrimNote(item.Description),
+                        ImportKey = key,
+                        CreatedBy = importedBy,
+                        CreatedAt = DateTime.UtcNow
+                    });
+                    paymentsCreated++;
+                }
+            }
+
             try
             {
                 await _context.SaveChangesAsync();
@@ -184,7 +281,10 @@ namespace PantryManager.API.Controllers
                 ExpensesCreated = expensesCreated,
                 ExpensesSkipped = expensesSkipped,
                 PlansCreated = plansCreated,
-                PlansSkipped = plansSkipped
+                PlansSkipped = plansSkipped,
+                PaymentsCreated = paymentsCreated,
+                PaymentsMatched = paymentsMatched,
+                PaymentsSkipped = paymentsSkipped
             });
         }
 
@@ -293,6 +393,21 @@ namespace PantryManager.API.Controllers
             if (item.CategoryId <= 0) return "Indica la categoría de cada gasto";
 
             if (TrimNote(item.Note)?.Length > 300) return "La nota es demasiado larga (máximo 300 caracteres)";
+
+            return null;
+        }
+
+        private static string? ValidatePayment(StatementPaymentRequest item)
+        {
+            var key = ImportKeyOf(item.ImportKey);
+            if (key.Length == 0 || key.Length > 120) return "Cada pago necesita una clave de importación (máximo 120 caracteres)";
+
+            if (item.Date == default) return "Indica la fecha de cada pago";
+
+            if (item.Amount <= 0) return "El monto del pago debe ser mayor a 0";
+            if (item.Amount > MaxAmount) return "El monto del pago es demasiado grande";
+
+            if (TrimNote(item.Description)?.Length > 300) return "La descripción del pago es demasiado larga (máximo 300 caracteres)";
 
             return null;
         }

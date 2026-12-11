@@ -27,7 +27,45 @@ namespace PantryManager.API.Controllers
         public async Task<ActionResult<List<CardDto>>> GetCards()
         {
             var cards = await _context.Cards.OrderByDescending(c => c.IsActive).ThenBy(c => c.Name).ToListAsync();
-            return cards.Select(ToDto).ToList();
+
+            // Una sola consulta agrupada para las tarjetas de vales con saldo capturado.
+            var spent = new Dictionary<int, decimal>();
+            var voucherIds = cards.Where(c => c.Kind == "voucher" && c.BalanceAsOf != null).Select(c => c.Id).ToList();
+            if (voucherIds.Count > 0)
+            {
+                // Solo desde la fecha de saldo más antigua; el corte exacto por tarjeta se hace en memoria.
+                var since = cards.Where(c => voucherIds.Contains(c.Id)).Min(c => c.BalanceAsOf!.Value);
+                var expenses = await _context.Expenses
+                    .Where(e => e.CardId != null && voucherIds.Contains(e.CardId.Value) && e.Date >= since)
+                    .Select(e => new { CardId = e.CardId!.Value, e.Date, e.Amount, e.CreatedAt })
+                    .ToListAsync();
+                foreach (var c in cards.Where(c => voucherIds.Contains(c.Id)))
+                {
+                    spent[c.Id] = expenses.Where(e => e.CardId == c.Id && CountsAfter(c, e.Date, e.CreatedAt)).Sum(e => e.Amount);
+                }
+            }
+
+            return cards.Select(c => ToDto(c, spent.TryGetValue(c.Id, out var s) ? s : null)).ToList();
+        }
+
+        // PUT api/cards/{id}/balance: el saldo de vales se captura a mano con la fecha a la que corresponde.
+        [HttpPut("{id:int}/balance")]
+        public async Task<ActionResult<CardDto>> SetBalance(int id, [FromBody] CardBalanceRequest request)
+        {
+            var card = await _context.Cards.FindAsync(id);
+            if (card == null) return NotFound();
+
+            if (card.Kind != "voucher") return BadRequest(new { Message = "El saldo solo se captura en tarjetas de vales" });
+            if (request.Balance < 0 || request.Balance > 99999999) return BadRequest(new { Message = "El saldo debe estar entre 0 y 99,999,999" });
+            if (request.AsOf == default) return BadRequest(new { Message = "Indica la fecha del saldo" });
+            // Un día de margen por la zona horaria del cliente.
+            if (request.AsOf > DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1)) return BadRequest(new { Message = "La fecha no puede ser futura" });
+
+            card.Balance = Math.Round(request.Balance, 2, MidpointRounding.AwayFromZero);
+            card.BalanceAsOf = request.AsOf;
+            card.BalanceUpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+            return Ok(await ToDtoAsync(card));
         }
 
         [HttpPost]
@@ -39,7 +77,7 @@ namespace PantryManager.API.Controllers
 
             _context.Cards.Add(card);
             await _context.SaveChangesAsync();
-            return Ok(ToDto(card));
+            return Ok(await ToDtoAsync(card));
         }
 
         [HttpPut("{id:int}")]
@@ -52,7 +90,7 @@ namespace PantryManager.API.Controllers
             if (error != null) return BadRequest(new { Message = error });
 
             await _context.SaveChangesAsync();
-            return Ok(ToDto(card));
+            return Ok(await ToDtoAsync(card));
         }
 
         [HttpDelete("{id:int}")]
@@ -105,12 +143,37 @@ namespace PantryManager.API.Controllers
             card.DueDay = kind == "credit" ? request.DueDay : null;
             card.AnnualRate = kind == "credit" ? RoundRateOrNull(request.AnnualRate) : null;
             card.IsActive = request.IsActive;
+            // El saldo no viene en la solicitud (no se borra al editar), pero solo aplica a vales.
+            if (kind != "voucher")
+            {
+                card.Balance = null;
+                card.BalanceAsOf = null;
+                card.BalanceUpdatedAt = null;
+            }
             return null;
         }
 
+        // Una compra cuenta contra el saldo si es posterior a su fecha, o del mismo día pero registrada después de capturarlo.
+        private static bool CountsAfter(Card c, DateOnly date, DateTime createdAt) =>
+            date > c.BalanceAsOf!.Value || (date == c.BalanceAsOf.Value && c.BalanceUpdatedAt.HasValue && createdAt > c.BalanceUpdatedAt.Value);
+
         private static decimal? RoundRateOrNull(decimal? rate) => rate.HasValue ? Math.Round(rate.Value, 4, MidpointRounding.AwayFromZero) : null;
 
-        private static CardDto ToDto(Card c) => new CardDto
+        private async Task<CardDto> ToDtoAsync(Card c)
+        {
+            decimal? spent = null;
+            if (c.Kind == "voucher" && c.BalanceAsOf != null)
+            {
+                var since = c.BalanceAsOf.Value;
+                var setAt = c.BalanceUpdatedAt ?? DateTime.MaxValue;
+                spent = await _context.Expenses
+                    .Where(e => e.CardId == c.Id && (e.Date > since || (e.Date == since && e.CreatedAt > setAt)))
+                    .SumAsync(e => (decimal?)e.Amount) ?? 0m;
+            }
+            return ToDto(c, spent);
+        }
+
+        private static CardDto ToDto(Card c, decimal? spentSinceBalance) => new CardDto
         {
             Id = c.Id,
             Name = c.Name,
@@ -121,7 +184,10 @@ namespace PantryManager.API.Controllers
             CutoffDay = c.CutoffDay,
             DueDay = c.DueDay,
             AnnualRate = c.AnnualRate,
-            IsActive = c.IsActive
+            IsActive = c.IsActive,
+            Balance = c.Balance,
+            BalanceAsOf = c.BalanceAsOf,
+            SpentSinceBalance = spentSinceBalance
         };
     }
 }

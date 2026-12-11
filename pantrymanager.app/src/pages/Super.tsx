@@ -23,6 +23,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import QrCodeScannerIcon from "@mui/icons-material/QrCodeScanner";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import api from "../api/client";
+import PageContainer from "../components/PageContainer";
 import BarcodeScanner from "../components/BarcodeScanner";
 import ItemDialog, { ItemDraft } from "../components/ItemDialog";
 import { useAppTheme } from "../theme/ThemeContext";
@@ -115,13 +116,7 @@ const Row = ({ title, detail, amount, openLabel, removeLabel, dashed, actionIcon
         }}
       >
         <Box sx={{ minWidth: 0 }}>
-          <Typography
-            sx={{
-              fontWeight: 700,
-              lineHeight: 1.25,
-              textTransform: tokens.uppercaseNames ? "uppercase" : "none",
-            }}
-          >
+          <Typography sx={{ fontWeight: 700, lineHeight: 1.25 }}>
             {title}
           </Typography>
           <Typography variant="body2" sx={{ color: "text.secondary" }}>
@@ -621,10 +616,19 @@ const Super = () => {
     setPaymentOptions(next);
   };
 
+  // Lista en dos columnas en escritorio; en teléfono se queda como está.
+const cardListSx = {
+  display: { xs: "block", md: "grid" },
+  gridTemplateColumns: { md: "1fr 1fr" },
+  columnGap: { md: 1.5 },
+  rowGap: { md: 1 },
+  "&& > *": { mb: { md: 0 } },
+};
+
   const heroRadius = Math.round(tokens.radius * 1.4);
 
   return (
-    <Box sx={{ position: "relative", zIndex: 1, maxWidth: 520, mx: "auto", px: 2, pt: 2, pb: "150px" }}>
+    <PageContainer sx={{ pb: { xs: "150px", md: 6 } }}>
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
         <Box>
           <Typography component="h1" variant="h4" sx={{ lineHeight: 1.1 }}>
@@ -658,6 +662,25 @@ const Super = () => {
         </Alert>
       )}
 
+      {/* Escritorio: dos columnas; teléfono: una sola, con el panel (total + carrito) primero */}
+      <Box
+        sx={{
+          display: { xs: "flex", md: "grid" },
+          flexDirection: "column",
+          gridTemplateColumns: { md: "1.5fr 1fr" },
+          columnGap: { md: 4 },
+          alignItems: { md: "start" },
+        }}
+      >
+      <Box
+        sx={{
+          order: { xs: 0, md: 2 },
+          gridColumn: { md: 2 },
+          gridRow: { md: 1 },
+          position: { md: "sticky" },
+          top: { md: 24 },
+        }}
+      >
       <Box
         sx={{
           mt: 2,
@@ -665,8 +688,6 @@ const Super = () => {
           bgcolor: tokens.heroBg,
           color: tokens.heroText,
           borderRadius: `${heroRadius}px`,
-          border: tokens.border,
-          boxShadow: tokens.shadow,
           display: "flex",
           alignItems: "flex-end",
           justifyContent: "space-between",
@@ -707,6 +728,7 @@ const Super = () => {
         </Typography>
       ) : (
         <>
+          <Box>
           {cart.map((line) => (
             <Row
               key={line.key}
@@ -721,6 +743,7 @@ const Super = () => {
               onRemove={() => setCart((prev) => removeLine(prev, line.key))}
             />
           ))}
+          </Box>
           <Button
             fullWidth
             variant="contained"
@@ -735,6 +758,30 @@ const Super = () => {
           </Button>
         </>
       )}
+
+      </Box>
+
+      <Box sx={{ order: { xs: 1, md: 1 }, gridColumn: { md: 1 }, gridRow: { md: 1 }, minWidth: 0 }}>
+      {/* Barra de acciones en línea (escritorio) */}
+      <Box sx={{ display: { xs: "none", md: "flex" }, gap: 1.5, mt: 2 }}>
+        <Button
+          variant="contained"
+          color="secondary"
+          startIcon={<AddIcon />}
+          onClick={() => openDraft({ mode: "cart", title: "Producto a mano", draft: blankDraft() })}
+          sx={{ minHeight: 48 }}
+        >
+          Agregar
+        </Button>
+        <Button
+          variant="outlined"
+          startIcon={<QrCodeScannerIcon />}
+          onClick={() => setScannerOpen(true)}
+          sx={{ minHeight: 48 }}
+        >
+          Escanear código
+        </Button>
+      </Box>
 
       <SectionTitle
         action={
@@ -753,7 +800,8 @@ const Super = () => {
           No falta nada en la lista.
         </Typography>
       ) : (
-        toFind.map((item) => (
+        <Box sx={cardListSx}>
+        {toFind.map((item) => (
           <Row
             key={item.id}
             dashed
@@ -766,12 +814,14 @@ const Super = () => {
             onOpen={() => openForListItem(item)}
             onRemove={() => void removeFromListSafe(item)}
           />
-        ))
+        ))}
+        </Box>
       )}
 
       {suggestions.length > 0 && (
         <>
           <SectionTitle>Sugeridos</SectionTitle>
+          <Box sx={cardListSx}>
           {suggestions.map((s) => (
             <Row
               key={s.productId}
@@ -785,26 +835,28 @@ const Super = () => {
               onRemove={() => void addSuggestion(s.productId, s.name)}
             />
           ))}
+          </Box>
         </>
       )}
+      </Box>
+      </Box>
 
       <Box
         sx={{
           position: "fixed",
-          left: tokens.barInset,
-          right: tokens.barInset,
-          bottom: tokens.barInset > 0 ? "calc(20px + env(safe-area-inset-bottom))" : 0,
+          display: { xs: "flex", md: "none" },
+          left: 16,
+          right: 16,
+          bottom: "calc(20px + env(safe-area-inset-bottom))",
           zIndex: 2,
-          maxWidth: tokens.barInset > 0 ? 488 : undefined,
+          maxWidth: 488,
           mx: "auto",
           bgcolor: tokens.bar,
           color: tokens.barText,
           borderRadius: `${tokens.barRadius}px`,
-          borderTop: tokens.barInset === 0 ? tokens.border : undefined,
           px: 2,
           pt: 1.5,
-          pb: tokens.barInset > 0 ? 1.5 : "calc(20px + env(safe-area-inset-bottom))",
-          display: "flex",
+          pb: 1.5,
           alignItems: "center",
           gap: 1.5,
         }}
@@ -833,7 +885,6 @@ const Super = () => {
             borderRadius: tokens.barRadius > 0 ? "50%" : `${tokens.radius}px`,
             bgcolor: tokens.addBg,
             color: tokens.addFg,
-            border: tokens.border === "none" ? undefined : tokens.border,
             "&:hover": { bgcolor: tokens.addBg },
           }}
         >
@@ -871,7 +922,7 @@ const Super = () => {
         open={lookingUp}
         message="Buscando el código..."
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-        sx={{ mb: 12 }}
+        sx={{ mb: { xs: 12, md: 2 } }}
       />
       <Snackbar
         open={snack !== null}
@@ -880,7 +931,7 @@ const Super = () => {
           if (reason !== "clickaway") setSnack(null);
         }}
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-        sx={{ mb: 12 }}
+        sx={{ mb: { xs: 12, md: 2 } }}
       >
         {snack ? (
           <Alert severity={snack.severity} onClose={() => setSnack(null)} sx={{ width: "100%" }}>
@@ -888,7 +939,7 @@ const Super = () => {
           </Alert>
         ) : undefined}
       </Snackbar>
-    </Box>
+    </PageContainer>
   );
 };
 

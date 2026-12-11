@@ -1,36 +1,19 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, ReactNode, useContext, useEffect } from "react";
 import { CssBaseline, ThemeProvider, createTheme } from "@mui/material";
-import { DEFAULT_THEME, ThemeId, ThemeTokens, THEMES, isThemeId } from "./themes";
-
-const STORAGE_KEY = "pantry.theme";
+import { ThemeTokens, TOKENS } from "./themes";
 
 interface AppThemeContextType {
-  themeId: ThemeId;
   tokens: ThemeTokens;
-  setThemeId: (id: ThemeId) => void;
 }
 
-const AppThemeContext = createContext<AppThemeContextType>({
-  themeId: DEFAULT_THEME,
-  tokens: THEMES[DEFAULT_THEME],
-  setThemeId: () => {},
-});
-
-const readStoredTheme = (): ThemeId => {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    return isThemeId(stored) ? stored : DEFAULT_THEME;
-  } catch {
-    return DEFAULT_THEME;
-  }
-};
+const AppThemeContext = createContext<AppThemeContextType>({ tokens: TOKENS });
 
 // Convierte los valores del tema en un tema de MUI para que botones, diálogos y campos
 // de todas las pantallas sigan el diseño elegido.
 const buildMuiTheme = (t: ThemeTokens) =>
   createTheme({
     palette: {
-      mode: t.mode,
+      mode: "light",
       primary: { main: t.primary, contrastText: t.onPrimary },
       secondary: { main: t.accent, contrastText: t.onAccent },
       background: { default: t.bg, paper: t.surface },
@@ -56,9 +39,6 @@ const buildMuiTheme = (t: ThemeTokens) =>
             textTransform: "none",
             fontWeight: 700,
             minHeight: 44,
-            border: t.border === "none" ? undefined : t.border,
-            boxShadow: t.shadow,
-            "&:hover": { boxShadow: t.shadow },
           },
         },
       },
@@ -66,8 +46,6 @@ const buildMuiTheme = (t: ThemeTokens) =>
         styleOverrides: {
           root: {
             backgroundImage: "none",
-            border: t.border === "none" ? undefined : t.border,
-            boxShadow: t.shadow === "none" ? undefined : t.shadow,
           },
         },
       },
@@ -77,26 +55,23 @@ const buildMuiTheme = (t: ThemeTokens) =>
     },
   });
 
-export const AppThemeProvider = ({ children }: { children: ReactNode }) => {
-  const [themeId, setThemeIdState] = useState<ThemeId>(readStoredTheme);
-  const tokens = THEMES[themeId];
-  const muiTheme = useMemo(() => buildMuiTheme(tokens), [tokens]);
+const muiTheme = buildMuiTheme(TOKENS);
+const value: AppThemeContextType = { tokens: TOKENS };
 
-  const setThemeId = useCallback((id: ThemeId) => {
-    setThemeIdState(id);
+export const AppThemeProvider = ({ children }: { children: ReactNode }) => {
+  // Limpia la preferencia de tema de versiones anteriores.
+  useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, id);
+      localStorage.removeItem("pantry.theme");
     } catch {
-      // Sin acceso a localStorage: el tema solo dura esta sesión.
+      // Sin acceso a localStorage: no hay nada que limpiar.
     }
   }, []);
 
   // El color de la barra del navegador en el teléfono sigue al tema.
   useEffect(() => {
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", tokens.bg);
-  }, [tokens.bg]);
-
-  const value = useMemo(() => ({ themeId, tokens, setThemeId }), [themeId, tokens, setThemeId]);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", TOKENS.bg);
+  }, []);
 
   return (
     <AppThemeContext.Provider value={value}>

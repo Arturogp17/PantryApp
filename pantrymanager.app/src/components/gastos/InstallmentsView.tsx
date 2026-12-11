@@ -36,7 +36,7 @@ const PlanTile = ({ plan, track, onClick }: { plan: InstallmentPlan; track: stri
         display: "block",
         width: "100%",
         textAlign: "left",
-        mb: 1.25,
+        mb: { xs: 1.25, md: 0 },
         p: 2,
         bgcolor: "background.paper",
         borderRadius: "20px",
@@ -148,8 +148,6 @@ const InstallmentsView = ({ version, onAdd, onEdit }: Props) => {
           bgcolor: tokens.heroBg,
           color: tokens.heroText,
           borderRadius: `${Math.round(tokens.radius * 1.4)}px`,
-          border: tokens.border,
-          boxShadow: tokens.shadow,
         }}
       >
         <Typography sx={{ fontWeight: 700, fontSize: "0.875rem", color: tokens.heroLabel }}>En planes este mes</Typography>
@@ -187,9 +185,11 @@ const InstallmentsView = ({ version, onAdd, onEdit }: Props) => {
         <Typography sx={{ mb: 1.5, fontWeight: 700 }}>Todavía no hay planes. Agrega uno con el botón de abajo.</Typography>
       )}
 
-      {ordered.map((plan) => (
-        <PlanTile key={plan.id} plan={plan} track={tokens.line} onClick={() => onEdit(plan)} />
-      ))}
+      <Box sx={{ display: { md: "grid" }, gridTemplateColumns: { md: "repeat(2, 1fr)" }, gap: { md: 2 }, alignItems: { md: "start" } }}>
+        {ordered.map((plan) => (
+          <PlanTile key={plan.id} plan={plan} track={tokens.line} onClick={() => onEdit(plan)} />
+        ))}
+      </Box>
 
       <Box sx={{ mt: 2 }}>
         <Button fullWidth variant="contained" onClick={onAdd}>

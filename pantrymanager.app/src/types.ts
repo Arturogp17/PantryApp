@@ -109,6 +109,10 @@ export interface Card {
   dueDay: number | null;
   annualRate: number | null;
   isActive: boolean;
+  // Solo vales: saldo capturado a mano, su fecha y lo gastado con la tarjeta después de esa fecha.
+  balance: number | null;
+  balanceAsOf: string | null;
+  spentSinceBalance: number | null;
 }
 
 // Fuente de ingreso (quincena, sueldo mensual o un pago único).
@@ -309,6 +313,8 @@ export interface StatementSummary {
 // Cuerpo de POST /statements/import. Solo sale lo que el usuario confirma; el PDF no se sube.
 export interface StatementImportRequest {
   cardId: number;
+  // true para la lista de movimientos antes del corte: solo gastos, sin estado ni planes.
+  movementsOnly?: boolean;
   // null en tarjetas de débito: solo se importan gastos.
   statement: {
     periodStart: string;
@@ -343,6 +349,13 @@ export interface StatementImportRequest {
     categoryId: number;
     note: string | null;
   }[];
+  // Abonos que se registran como pagos a la tarjeta (solo crédito).
+  payments?: {
+    importKey: string;
+    date: string;
+    amount: number;
+    description: string | null;
+  }[];
 }
 
 // Respuesta de POST /statements/import. Las claves repetidas se cuentan como "ya estaban".
@@ -352,6 +365,9 @@ export interface StatementImportResult {
   expensesSkipped: number;
   plansCreated: number;
   plansSkipped: number;
+  paymentsCreated: number;
+  paymentsMatched: number;
+  paymentsSkipped: number;
 }
 
 // ---- Pagos a tarjeta y presupuestos ----
@@ -363,6 +379,8 @@ export interface CardPayment {
   amount: number;
   note: string | null;
   createdAt: string;
+  // true si viene de un estado de cuenta.
+  imported: boolean;
 }
 
 export interface CardPaymentInput {
@@ -384,4 +402,11 @@ export interface PaidSinceCutoff {
 export interface CategoryBudget {
   categoryId: number;
   monthlyAmount: number;
+}
+
+// Respuesta de GET /auth/users (nunca incluye la contraseña)
+export interface AppUser {
+  id: number;
+  username: string;
+  isAdmin: boolean;
 }

@@ -33,6 +33,16 @@ namespace PantryManager.API.Controllers
             return Ok(new { Token = token });
         }
 
+        // Listar usuarios (solo admin); nunca se expone la contraseña
+        [Authorize(Roles = "Admin")]
+        [HttpGet("users")]
+        public async Task<IActionResult> ListUsers()
+        {
+            var users = await _authService.ListUsersAsync();
+
+            return Ok(users.Select(u => new { u.Id, u.Username, u.IsAdmin }));
+        }
+
         // Crear un usuario nuevo (solo admin)
         [Authorize(Roles = "Admin")]
         [HttpPost("users")]

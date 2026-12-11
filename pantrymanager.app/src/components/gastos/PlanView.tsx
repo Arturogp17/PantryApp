@@ -59,7 +59,9 @@ const LineRow = ({ line, onPay }: { line: PlanLine; onPay: () => void }) => (
       <Chip size="small" label={LEVEL_LABEL[line.level]} color={LEVEL_COLOR[line.level]} />
     </Box>
     <Typography sx={{ fontSize: 15, fontWeight: 700, color: line.overdue ? "error.main" : "text.primary" }}>
-      {`Paga ${formatMoney(line.amount)} antes del ${dayMonthLabel(line.dueDate)}${line.overdue ? " (vencido)" : ""}`}
+      {line.amount === 0 && line.shortToFull === 0 && line.alreadyPaid > 0
+        ? `Pagado ✓ · pagaste ${formatMoney(line.alreadyPaid)}`
+        : `Paga ${formatMoney(line.amount)} antes del ${dayMonthLabel(line.dueDate)}${line.overdue ? " (vencido)" : ""}`}
     </Typography>
     {line.shortToFull > 0 && (
       <Typography sx={{ fontSize: 13, color: "text.secondary" }}>
@@ -287,6 +289,9 @@ const PlanView = ({ cards, statements, onChanged, onNotice }: Props) => {
     <>
       {loadError && <Typography sx={{ color: "error.main", mb: 1.5 }}>{loadError}</Typography>}
 
+      {/* Escritorio: plan a la izquierda, flujo de caja a la derecha */}
+      <Box sx={{ display: { md: "grid" }, gridTemplateColumns: { md: "1fr 1fr" }, columnGap: { md: 3 }, alignItems: { md: "start" } }}>
+      <Box>
       <Panel title="Dinero disponible">
         {!funds ? (
           <Typography sx={{ color: "text.secondary" }}>Cargando…</Typography>
@@ -375,6 +380,7 @@ const PlanView = ({ cards, statements, onChanged, onNotice }: Props) => {
         )}
       </Panel>
 
+      </Box>
       <Panel title={`Próximos ${HORIZON_DAYS} días`}>
         {funds?.updatedAt === null ? (
           <Typography sx={{ fontWeight: 700 }}>Captura el dinero disponible para ver el flujo de los próximos días.</Typography>
@@ -425,6 +431,7 @@ const PlanView = ({ cards, statements, onChanged, onNotice }: Props) => {
           </>
         )}
       </Panel>
+      </Box>
 
       <FundsDialog
         open={fundsOpen}

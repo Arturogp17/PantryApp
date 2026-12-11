@@ -1,0 +1,15 @@
+{
+  "name": "Gasto rápido",
+  "short_name": "Gasto",
+  "id": "/gasto-rapido",
+  "start_url": "/gasto-rapido",
+  "scope": "/gasto-rapido",
+  "display": "standalone",
+  "theme_color": "#9FA950",
+  "background_color": "#9FA950",
+  "icons": [
+    { "src": "/gasto192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
+    { "src": "/gasto512.png", "type": "image/png", "sizes": "512x512", "purpose": "any" },
+    { "src": "/gasto-maskable512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ]
+}

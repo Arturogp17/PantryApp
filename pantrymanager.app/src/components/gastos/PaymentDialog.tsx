@@ -237,7 +237,7 @@ const PaymentDialog = ({ open, cards, cardId = null, suggestedAmount = null, onC
                   sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, py: 1, borderBottom: 1, borderColor: "divider" }}
                 >
                   <Box sx={{ minWidth: 0 }}>
-                    <Typography sx={{ fontWeight: 700 }}>{`${formatMoney(p.amount)} · ${dateLabel(p.date)}`}</Typography>
+                    <Typography sx={{ fontWeight: 700 }}>{`${formatMoney(p.amount)} · ${dateLabel(p.date)}${p.imported ? " · del estado" : ""}`}</Typography>
                     {p.note && <Typography sx={{ fontSize: 13, color: "text.secondary", overflowWrap: "anywhere" }}>{p.note}</Typography>}
                   </Box>
                   <Button color="error" size="small" onClick={() => remove(p)} disabled={saving}>
